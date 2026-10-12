@@ -14,6 +14,7 @@ writeFileSync(join(STATIC, 'assets', 'app.abc123.js'), 'console.log("app")');
 writeFileSync(join(tmpdir(), 'servig-secreto.txt'), 'ESTO-NO-DEBE-SERVIRSE'); // fuera de STATIC: para probar el path traversal
 process.env.STATIC_DIR = STATIC;
 process.env.UPLOAD_DIR = UPLOADS;
+process.env.EMBED_ORIGINS = 'https://www.taller-ejemplo.es, https://taller-ejemplo.es';
 
 const sent: { to: string; type: string; subject: string; html: string }[] = [];
 vi.mock('../src/lib/email.js', () => ({
@@ -107,6 +108,28 @@ describe('cabeceras de seguridad', () => {
     expect(h.get('referrer-policy')).toBe('no-referrer'); // los enlaces del correo llevan tokens
     expect(h.get('strict-transport-security')).toBeTruthy();
     expect(h.get('x-powered-by')).toBeNull();
+  });
+
+  it('solo los formularios públicos /solicitar y /consulta se pueden incrustar, y solo en los orígenes autorizados', async () => {
+    for (const p of ['/solicitar', '/consulta']) {
+      const form = (await fetch(base + p)).headers;
+      expect(form.get('content-security-policy'), p).toContain('frame-ancestors https://www.taller-ejemplo.es https://taller-ejemplo.es;');
+      expect(form.get('x-frame-options'), p).toBeNull(); // SAMEORIGIN bloquearía el iframe de otra web
+      expect(form.get('content-security-policy'), p).toContain("script-src 'self'"); // el resto de la política no se relaja
+    }
+    for (const p of ['/login', '/solicitud/confirmar', '/portal', '/api/health']) {
+      const h = (await fetch(base + p)).headers;
+      expect(h.get('content-security-policy'), p).toContain("frame-ancestors 'none'");
+      expect(h.get('x-frame-options'), p).toBe('SAMEORIGIN');
+    }
+  });
+
+  it('EMBED_ORIGINS solo admite orígenes https limpios', () => {
+    const ok = { JWT_SECRET: 'x'.repeat(40), FRONTEND_URL: 'https://app.x.es', TRUST_PROXY: '1', SMTP_HOST: 'smtp.x.es' };
+    expect(productionProblems({ ...ok, EMBED_ORIGINS: 'https://www.x.es,https://x.es:8443' })).toEqual([]);
+    for (const bad of ['*', 'http://x.es', 'https://x.es/ruta', "https://x.es 'unsafe-inline'", 'https://*.x.es']) {
+      expect(productionProblems({ ...ok, EMBED_ORIGINS: bad }).join(), bad).toContain('EMBED_ORIGINS');
+    }
   });
 });
 

@@ -7,7 +7,7 @@ Una sola imagen Docker (`Dockerfile` en la raíz) contiene la API **y** el front
 | Pieza | Para qué | Notas |
 |---|---|---|
 | **PostgreSQL gestionado** | Datos | Con copias automáticas del proveedor. |
-| **Volumen persistente** montado en `/data/uploads` | Fotos y PDFs de las reparaciones | **Obligatorio** (ver «Adjuntos»). |
+| **Volumen persistente** montado en `/data/uploads` | Fotos y PDFs de las reparaciones y facturas de compra de las herramientas | **Obligatorio** (ver «Adjuntos»). |
 | **Proveedor SMTP** (Brevo, Resend, SES, Mailgun…) | Todos los correos | La API se niega a arrancar con `SMTP_HOST=localhost`. |
 
 El contenedor, al arrancar: ajusta el dueño del volumen, aplica las migraciones pendientes (`prisma migrate deploy`) y lanza la API sin privilegios (usuario `node`). Cierra de forma ordenada con `SIGTERM`.
@@ -23,6 +23,7 @@ Todo se configura por entorno; no hay secretos en el repositorio. En producción
 | `FRONTEND_URL` | sí | URL pública **https** de la aplicación (se usa en los enlaces de los correos). |
 | `TRUST_PROXY` | sí | Nº de proxys delante de la API: `1` en la mayoría de PaaS, `0` si no hay. Sin él, el límite de intentos sería global y la IP auditada sería la del proxy. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM` | sí | Proveedor de correo. `EMAIL_FROM` p. ej. `Mi Taller <no-reply@mitaller.com>` (el dominio debe estar verificado en el proveedor: SPF/DKIM). |
+| `EMBED_ORIGINS` | — | Webs que pueden incrustar los formularios públicos `/solicitar` y `/consulta` en un iframe, separadas por comas: `https://www.mitaller.es,https://mitaller.es` (solo orígenes https, sin ruta ni comodines; si no cumple, la API no arranca en producción). Vacío = nadie. Ver «Formulario incrustado». |
 | `UPLOAD_DIR` | — | Por defecto `/data/uploads` en la imagen. Debe ser el volumen persistente. |
 | `PORT` | — | Por defecto `3000`; muchos PaaS lo inyectan. |
 | `BUSINESS_NAME`, `BUSINESS_ADDRESS`, `BUSINESS_PHONE`, `RECEIPT_TERMS` | — | Datos del taller y texto del resguardo. |
@@ -92,6 +93,30 @@ Al arrancar, la API aplica las migraciones que falten. **Probado:** el script ge
 - **Auditoría:** el ADMIN la consulta en *Auditoría* (intentos de login fallidos, cambios de estado, decisiones de clientes con IP…).
 - **Dependencias:** ejecutar `npm audit --omit=dev` en `backend/` y `frontend/` periódicamente. Aviso conocido y aceptado: la CLI de Prisma arrastra `deepmerge-ts` (DoS por objetos recursivos); solo se ejecuta al desplegar con archivos propios, sin entrada de usuarios.
 - **Cuentas del personal:** se crean desde *Usuarios* (invitación por correo); para quitar un acceso se deshabilita en lugar de borrar.
+
+## Formulario incrustado en la web del taller
+
+El pedido de reparación público (`/solicitar`, 3 pasos: datos de contacto, herramienta, avería) y la consulta (`/consulta`) pueden ir dentro de un `<iframe>` de la web institucional. Son las **únicas** rutas incrustables; el resto sigue con `frame-ancestors 'none'` (RN-39).
+
+1. En la app: `EMBED_ORIGINS=https://www.mitaller.es` (el origen exacto de la web que lo muestra; si hay `www` y sin `www`, los dos).
+2. En la web institucional:
+
+```html
+<!-- Pedir una reparación (para la consulta, la misma etiqueta con src=".../consulta") -->
+<iframe id="servig-form" src="https://app.mitaller.es/solicitar" title="Pedir una reparación"
+        style="width:100%;max-width:720px;border:0;height:700px" loading="lazy"></iframe>
+<script>
+  // El formulario avisa de su altura al cambiar de paso: el iframe se ajusta sin barra de desplazamiento.
+  addEventListener('message', (e) => {
+    if (e.origin === 'https://app.mitaller.es' && e.data?.type === 'servig:resize')
+      document.getElementById('servig-form').style.height = e.data.height + 'px'
+  })
+</script>
+```
+
+- Dentro del iframe se oculta el logo y el marco (los pone la web anfitriona); los enlaces «Consultar una reparación» y «Ya tengo cuenta» se abren en pestaña nueva.
+- El formulario no usa cookies ni sesión, así que funciona aunque el navegador bloquee las cookies de terceros. Los enlaces de los correos (confirmar solicitud, ver estado) abren la app en su propia pestaña.
+- Si la web no está en `EMBED_ORIGINS`, el navegador bloquea el iframe (error de CSP `frame-ancestors` en su consola).
 
 ## Lista de comprobación antes de salir a producción
 

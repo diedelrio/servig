@@ -8,6 +8,7 @@ import { repairReceivedMail } from '../../lib/emailTemplates.js';
 import { sniff } from '../../lib/fileType.js';
 import * as storage from '../../lib/storage.js';
 import { toolView } from '../customers/service.js';
+import { invoiceMeta } from '../customers/invoice.js';
 import { allowedFor } from './workflow.js';
 import { overdueIds } from '../dashboard/service.js';
 import { countPending } from '../spareparts/service.js';
@@ -102,7 +103,7 @@ export async function getRepair(id: number, role: string) {
     where: { id },
     include: {
       customer: true,
-      tool: true,
+      tool: { include: { invoice: invoiceMeta } },
       receivedBy: { select: { firstName: true, lastName: true } },
       history: { orderBy: { createdAt: 'asc' }, include: { user: { select: { firstName: true, lastName: true } } } },
       attachments: { orderBy: { createdAt: 'asc' }, select: { id: true, filename: true, mime: true, size: true, createdAt: true, visibleToCustomer: true } },

@@ -25,6 +25,7 @@ Fases 0–12 del `mvp.md` más lo posterior:
 - **Configuración** (solo ADMIN): menú propio con *Catálogos*, *Parámetros* y *Sistema*, en grilla con ver / editar / restablecer.
 - Portal del **cliente**: inicio con 5 tarjetas (abiertas, presupuestos por aprobar, aprobados, en reparación, para retirar) que llevan a la grilla filtrada; "Pedir una reparación" (estado `SOLICITADA`); cancelar solicitud; aprobar/rechazar presupuesto; perfil.
 - **Web pública sin cuenta**: `/solicitar` (pide la reparación; nada se crea hasta confirmar desde el correo), `/solicitud/confirmar`, `/consulta` (nº de resguardo + email → enlace temporal de solo lectura).
+- **Garantía y factura de compra** (RN-40): el pedido web pide en el paso 2 «en garantía» + fecha de compra + factura; la factura es de la herramienta y se ve en la herramienta, la ficha del cliente, el detalle de la reparación, la recepción y el portal.
 - **Nº de resguardo del sistema contable** (`Repair.accountingReceipt`): lo carga a mano ADMIN/RECEPCION (permiso `repair:accounting`); se busca y se audita; vale también en la consulta anónima.
 - Tema alineado a servigonzalez.onrender.com (naranja `#ff6600`, cabeceras negras, Inter + Montserrat) y logo "SG" (`frontend/public/logo.png`, `favicon.png`).
 - Endurecimiento de producción: validación de variables (`productionProblems()`), `TRUST_PROXY` obligatorio, CSP, auditoría con IP, correos sin cuerpo guardado para los que llevan enlace.
@@ -67,7 +68,7 @@ cd frontend && npm install && npm run dev                              # http://
 - Idioma: español. Commits con el trailer `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
 - Hacer commit/push solo cuando el usuario lo pide (el remoto es `origin` = https://github.com/diedelrio/servig).
 - Verificar los cambios de interfaz en Chrome real (playwright-core) y mantener `npm test`, `typecheck`, `build` y `oxlint` en verde antes de dar algo por hecho.
-- Al cambiar reglas de negocio o la API, actualizar `docs/03-reglas-negocio.md` (numeradas RN-xx; la última es RN-38) y `docs/08-api.md`.
+- Al cambiar reglas de negocio o la API, actualizar `docs/03-reglas-negocio.md` (numeradas RN-xx; la última es RN-40) y `docs/08-api.md`.
 - Estilo de respuesta: breve, sin rodeos; informar con fidelidad lo que falló o no se pudo comprobar.
 
 ## 9. Mapa rápido de archivos clave

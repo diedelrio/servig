@@ -80,6 +80,7 @@ model User {
   repairsReceived Repair[]
   statusChanges   RepairStatusHistory[]
   attachments     Attachment[]
+  toolInvoices    ToolInvoice[]
   diagnoses       Diagnosis[]
   quotesCreated   QuoteVersion[]           @relation("QuoteCreatedBy")
   quotesSent      QuoteVersion[]           @relation("QuoteSentBy")
@@ -170,9 +171,25 @@ model Tool {
   updatedAt         DateTime   @updatedAt
 
   repairs Repair[]
+  invoice ToolInvoice?
 
   @@index([customerId])
   @@index([modelId])
+}
+
+/// Copia de la factura de compra de una herramienta (una por herramienta; subir otra la reemplaza). Privada: solo el personal y el dueño la ven.
+model ToolInvoice {
+  id           Int      @id @default(autoincrement())
+  toolId       Int      @unique
+  tool         Tool     @relation(fields: [toolId], references: [id])
+  filename     String // nombre original, solo para mostrar
+  storageKey   String   @unique
+  mime         String
+  size         Int
+  /// null si la subió el cliente desde la web pública (sin sesión).
+  uploadedById Int?
+  uploadedBy   User?    @relation(fields: [uploadedById], references: [id])
+  createdAt    DateTime @default(now())
 }
 
 // Catálogos administrables. nameKey = nombre en minúsculas y sin espacios repetidos, para impedir duplicados («Bosch»/«bosch»).
@@ -243,6 +260,8 @@ model Repair {
   visualState       String
   accessories       String?
   inWarranty        Boolean      @default(false)
+  /// El cliente dice que está en garantía (pedido web); el personal la valida con la marca. No altera inWarranty ni requiresQuote.
+  warrantyClaimed   Boolean      @default(false)
   requiresQuote     Boolean      @default(true)
   notes             String?
   status            RepairStatus @default(RECIBIDO)
@@ -446,23 +465,30 @@ model RepairSparePart {
 
 /// Solicitud hecha desde la web pública, pendiente de que el dueño del email la confirme. Al confirmarla se crea la reparación.
 model PublicRequest {
-  id            Int       @id @default(autoincrement())
-  email         String    @db.VarChar(254)
-  name          String    @db.VarChar(150)
-  phone         String?   @db.VarChar(40)
-  modelId       Int? // modelo elegido del catálogo (si lo hubo)
-  type          String    @db.VarChar(80)
-  brand         String    @db.VarChar(80)
-  model         String    @db.VarChar(80)
-  serialNumber  String?   @db.VarChar(80)
-  declaredFault String    @db.VarChar(2000)
-  notes         String?   @db.VarChar(2000)
-  tokenHash     String    @unique
-  expiresAt     DateTime
-  confirmedAt   DateTime?
-  repairId      Int?
-  ip            String?   @db.VarChar(64)
-  createdAt     DateTime  @default(now())
+  id              Int       @id @default(autoincrement())
+  email           String    @db.VarChar(254)
+  name            String    @db.VarChar(150)
+  phone           String?   @db.VarChar(40)
+  modelId         Int? // modelo elegido del catálogo (si lo hubo)
+  type            String    @db.VarChar(80)
+  brand           String    @db.VarChar(80)
+  model           String    @db.VarChar(80)
+  serialNumber    String?   @db.VarChar(80)
+  inWarranty      Boolean   @default(false)
+  purchaseDate    DateTime? @db.Date
+  // Factura adjunta (solo con garantía declarada): el archivo se guarda al aceptar la solicitud y pasa a la herramienta al confirmar.
+  invoiceFilename String?   @db.VarChar(150)
+  invoiceKey      String?
+  invoiceMime     String?   @db.VarChar(80)
+  invoiceSize     Int?
+  declaredFault   String    @db.VarChar(2000)
+  notes           String?   @db.VarChar(2000)
+  tokenHash       String    @unique
+  expiresAt       DateTime
+  confirmedAt     DateTime?
+  repairId        Int?
+  ip              String?   @db.VarChar(64)
+  createdAt       DateTime  @default(now())
 
   @@index([email])
 }

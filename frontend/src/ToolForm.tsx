@@ -1,9 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, type ApiError } from './api'
+import { INVOICE_ACCEPT, type InvoiceMeta } from './invoiceApi'
 
 export type Tool = {
   id: number; type: string; brand: string; model: string; modelId?: number | null; serialNumber: string | null
   purchaseDate: string | null; warrantyExpiresAt: string | null; description: string | null; notes: string | null; warrantyActive: boolean
+  invoice?: InvoiceMeta | null
 }
 export type Catalogs = {
   brands: { id: number; name: string }[]
@@ -13,10 +15,12 @@ export type Catalogs = {
 
 const FREE = 'free'
 
-export function ToolForm({ tool, error, onSubmit, onCancel, catalogPath = '/catalogs' }: {
+export function ToolForm({ tool, error, onSubmit, onCancel, catalogPath = '/catalogs', withInvoice = false }: {
+  /** Ofrece adjuntar la factura de compra (solo personal: el archivo se sube aparte, con el id de la herramienta ya creada). */
+  withInvoice?: boolean
   /** Ruta del catálogo: el portal del cliente usa la suya (no tiene permisos de personal). */
   catalogPath?: string
-  tool?: Tool; error: ApiError | null; onSubmit: (d: Record<string, FormDataEntryValue | number>) => void; onCancel: () => void
+  tool?: Tool; error: ApiError | null; onSubmit: (d: Record<string, FormDataEntryValue | number>, invoice: File | null) => void; onCancel: () => void
 }) {
   const f = error?.fields ?? {}
   const [cat, setCat] = useState<Catalogs | null>(null)
@@ -47,7 +51,9 @@ export function ToolForm({ tool, error, onSubmit, onCancel, catalogPath = '/cata
     e.preventDefault()
     const d: Record<string, FormDataEntryValue | number> = Object.fromEntries(new FormData(e.currentTarget))
     if (!free) { delete d.type; delete d.brand; delete d.model; d.modelId = Number(modelId) }
-    onSubmit(d)
+    const file = d.invoice
+    delete d.invoice
+    onSubmit(d, file instanceof File && file.size ? file : null)
   }
   return (
     <form className="panel grid2" onSubmit={submit}>
@@ -88,6 +94,12 @@ export function ToolForm({ tool, error, onSubmit, onCancel, catalogPath = '/cata
       {field('warrantyExpiresAt', 'Vencimiento de garantía', 'date')}
       {field('description', 'Descripción')}
       {field('notes', 'Observaciones')}
+      {withInvoice && (
+        <label>Factura de compra (JPG, PNG, WebP o PDF · máx. 10 MB)
+          <input name="invoice" type="file" accept={INVOICE_ACCEPT} />
+          {tool?.invoice && <small>Ahora: {tool.invoice.filename}. Si elige otro archivo, lo reemplaza.</small>}
+        </label>
+      )}
       {error && !Object.keys(f).length && <p className="error">{error.message}</p>}
       <div className="row"><button>Guardar</button><button type="button" className="link" onClick={onCancel}>Cancelar</button></div>
     </form>

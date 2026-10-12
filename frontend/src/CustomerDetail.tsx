@@ -4,6 +4,8 @@ import { api, apiError, type ApiError } from './api'
 import { useAuth } from './auth'
 import { CustomerFields } from './CustomersPage'
 import { ToolForm, type Tool } from './ToolForm'
+import { InvoiceLink } from './invoice'
+import { uploadInvoice } from './invoiceApi'
 import { STATUS_LABEL, fmtDateTime } from './status'
 
 type Customer = {
@@ -101,8 +103,8 @@ export default function CustomerDetail() {
       </div>
 
       {toolForm === 'new' && (
-        <ToolForm error={error} onCancel={() => setToolForm(null)}
-          onSubmit={(d) => run(() => api.post('/tools', { ...d, customerId: id }), 'Herramienta agregada.', () => setToolForm(null))} />
+        <ToolForm withInvoice error={error} onCancel={() => setToolForm(null)}
+          onSubmit={(d, inv) => run(async () => { const r = await api.post<Tool>('/tools', { ...d, customerId: id }); if (inv) await uploadInvoice(r.data.id, inv) }, 'Herramienta agregada.', () => setToolForm(null))} />
       )}
 
       <div className="scroll">
@@ -111,12 +113,12 @@ export default function CustomerDetail() {
           <tbody>
             {c.tools.map((t) => toolForm === t.id ? (
               <tr key={t.id}><td colSpan={7}>
-                <ToolForm tool={t} error={error} onCancel={() => setToolForm(null)}
-                  onSubmit={(d) => run(() => api.patch(`/tools/${t.id}`, d), 'Herramienta actualizada.', () => setToolForm(null))} />
+                <ToolForm withInvoice tool={t} error={error} onCancel={() => setToolForm(null)}
+                  onSubmit={(d, inv) => run(async () => { await api.patch(`/tools/${t.id}`, d); if (inv) await uploadInvoice(t.id, inv) }, 'Herramienta actualizada.', () => setToolForm(null))} />
               </td></tr>
             ) : (
               <tr key={t.id}>
-                <td>{t.type}</td><td>{t.brand}</td><td>{t.model}</td><td>{t.serialNumber ?? '—'}</td><td>{t.purchaseDate ?? '—'}</td>
+                <td>{t.type}</td><td>{t.brand}</td><td>{t.model}</td><td>{t.serialNumber ?? '—'}</td><td>{t.purchaseDate ?? '—'}{t.invoice && <><br /><InvoiceLink url={`/tools/${t.id}/invoice`} invoice={t.invoice} /></>}</td>
                 <td>{t.warrantyExpiresAt ? <span className={`badge ${t.warrantyActive ? 'active' : 'disabled'}`}>{t.warrantyActive ? 'Vigente' : 'Vencida'} · {t.warrantyExpiresAt}</span> : '—'}</td>
                 <td className="actions">{can('repair:create') && <Link to={`/repairs/new?customerId=${c.id}&toolId=${t.id}`}>Recibir</Link>}{' '}{can('tool:update') && <button className="link" onClick={() => { setToolForm(t.id); setError(null) }}>Editar</button>}</td>
               </tr>

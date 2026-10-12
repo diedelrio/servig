@@ -3,6 +3,8 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, apiError, type ApiError } from './api'
 import { useAuth } from './auth'
 import { ToolForm, type Tool } from './ToolForm'
+import { InvoiceLink } from './invoice'
+import { uploadInvoice } from './invoiceApi'
 
 type CustomerRow = { id: number; name: string; taxId: string | null; email: string | null }
 type CustomerFull = CustomerRow & { tools: Tool[] }
@@ -53,12 +55,15 @@ export default function NewRepair() {
     return () => clearTimeout(t)
   }, [search, customer])
 
-  const addTool = async (d: Record<string, FormDataEntryValue | number>) => {
+  const addTool = async (d: Record<string, FormDataEntryValue | number>, invoice: File | null) => {
     setError(null)
     try {
       const r = await api.post<Tool>('/tools', { ...d, customerId: customer!.id })
+      // La herramienta ya existe: si la factura falla no se pierde lo hecho; se avisa y se puede adjuntar desde la ficha del cliente.
+      const invoiceError = invoice ? await uploadInvoice(r.data.id, invoice).then(() => '', (e) => apiError(e).message) : ''
       await loadCustomer(customer!.id, r.data.id)
       setAddingTool(false)
+      if (invoiceError) setError({ message: `Herramienta registrada, pero no se pudo subir la factura: ${invoiceError}. Puede adjuntarla desde la ficha del cliente.`, fields: {} })
     } catch (e) { setError(apiError(e)) }
   }
 
@@ -116,16 +121,19 @@ export default function NewRepair() {
           {customer.tools.length > 0 && (
             <div className="panel">
               {customer.tools.map((t) => (
-                <label key={t.id} className="radio">
-                  <input type="radio" name="tool" checked={toolId === t.id} onChange={() => pickTool(customer, t.id)} />
-                  {t.type} {t.brand} {t.model} {t.serialNumber && `· S/N ${t.serialNumber}`}
-                  {t.warrantyActive && <span className="badge active">Garantía vigente</span>}
-                </label>
+                <div key={t.id} className="row">
+                  <label className="radio">
+                    <input type="radio" name="tool" checked={toolId === t.id} onChange={() => pickTool(customer, t.id)} />
+                    {t.type} {t.brand} {t.model} {t.serialNumber && `· S/N ${t.serialNumber}`}
+                    {t.warrantyActive && <span className="badge active">Garantía vigente</span>}
+                  </label>
+                  {t.invoice && <InvoiceLink url={`/tools/${t.id}/invoice`} invoice={t.invoice} />}
+                </div>
               ))}
             </div>
           )}
           {addingTool
-            ? <ToolForm error={error} onCancel={() => setAddingTool(false)} onSubmit={addTool} />
+            ? <ToolForm withInvoice error={error} onCancel={() => setAddingTool(false)} onSubmit={addTool} />
             : can('tool:create') && <button type="button" className="link" onClick={() => { setAddingTool(true); setError(null) }}>+ Registrar otra herramienta</button>}
         </>
       )}

@@ -1,5 +1,7 @@
-import { Router } from 'express';
-import { validate } from '../../lib/http.js';
+import express, { Router } from 'express';
+import { sendAttachment } from '../../lib/download.js';
+import { getToolInvoice, setToolInvoice } from './invoice.js';
+import { HttpError, validate } from '../../lib/http.js';
 import { requireAuth, requirePermission } from '../../middleware/auth.js';
 import * as s from './service.js';
 import { createCustomerSchema, createToolSchema, updateCustomerSchema, updateToolSchema } from './schemas.js';
@@ -32,6 +34,23 @@ toolsRouter.get('/', requirePermission('tool:read'), async (req, res) => {
 });
 toolsRouter.get('/:id', requirePermission('tool:read'), async (req, res) => {
   res.json(await s.getTool(id(req.params.id)));
+});
+// La factura viaja como cuerpo binario crudo (igual que los adjuntos de las reparaciones); el nombre original, en x-filename.
+const rawFile = express.raw({ type: () => true, limit: 50 * 1024 * 1024 });
+toolsRouter.post('/:id/invoice', requirePermission('tool:update'), rawFile, async (req, res) => {
+  if (!Buffer.isBuffer(req.body)) throw new HttpError(400, 'Falta el archivo');
+  const raw = typeof req.headers['x-filename'] === 'string' ? req.headers['x-filename'] : 'factura';
+  let name = raw;
+  try {
+    name = decodeURIComponent(raw);
+  } catch {
+    /* un % suelto no es una codificación válida: se usa el texto tal cual */
+  }
+  res.status(201).json(await setToolInvoice(req.user!.id, id(req.params.id), name, req.body));
+});
+toolsRouter.get('/:id/invoice', requirePermission('tool:read'), async (req, res) => {
+  const { meta, stream } = await getToolInvoice(id(req.params.id));
+  sendAttachment(res, meta, stream);
 });
 toolsRouter.post('/', requirePermission('tool:create'), validate(createToolSchema), async (req, res) => {
   res.status(201).json(await s.createTool(req.user!.id, req.body));

@@ -21,6 +21,11 @@ portalRouter.get('/repairs/:id', async (req, res) => {
   res.json(await s.getRepair(req.customerId!, id(req.params.id)));
 });
 
+portalRouter.get('/repairs/:id/invoice', async (req, res) => {
+  const { meta, stream } = await s.getInvoice(req.customerId!, id(req.params.id));
+  sendAttachment(res, meta, stream);
+});
+
 portalRouter.get('/repairs/:id/attachments/:attId', async (req, res) => {
   const { meta, stream } = await s.getAttachment(req.customerId!, id(req.params.id), id(req.params.attId));
   sendAttachment(res, meta, stream);

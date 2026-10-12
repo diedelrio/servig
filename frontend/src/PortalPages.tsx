@@ -6,13 +6,15 @@ import { DecisionControls, QuoteTable, type QuoteItemView } from './QuoteDecisio
 import { QuoteDocumentView } from './QuoteDocument'
 import { ReceiptView, type ReceiptData } from './Receipt'
 import { Thumb } from './RepairDetail'
+import { InvoiceLink } from './invoice'
+import type { InvoiceMeta } from './invoiceApi'
 import { STATUS_LABEL, fmtDateTime } from './status'
 
 export type ListRow = { id: number; number: string; status: string; receivedAt: string; active: boolean; pendingQuote: boolean; tool: { type: string; brand: string; model: string } }
 
 type Detail = {
-  id: number; number: string; status: string; receivedAt: string; declaredFault: string; inWarranty: boolean
-  tool: { type: string; brand: string; model: string; serialNumber: string | null }
+  id: number; number: string; status: string; receivedAt: string; declaredFault: string; inWarranty: boolean; warrantyClaimed: boolean
+  tool: { type: string; brand: string; model: string; serialNumber: string | null; purchaseDate: string | null; invoice: InvoiceMeta | null }
   timeline: { status: string; at: string }[]
   diagnoses: { text: string; createdAt: string }[]
   quote: null | {
@@ -170,6 +172,8 @@ export function PortalRepair() {
       </div>
       <p>{d.tool.type} {d.tool.brand} {d.tool.model}{d.tool.serialNumber && ` · N.º serie ${d.tool.serialNumber}`}</p>
       <p className="muted">Avería indicada: {d.declaredFault}</p>
+      {d.tool.invoice && <p>Factura de compra{d.tool.purchaseDate && ` (${d.tool.purchaseDate})`}: <InvoiceLink url={`/portal/repairs/${d.id}/invoice`} invoice={d.tool.invoice} /></p>}
+      {d.warrantyClaimed && !d.inWarranty && <p className="muted">Indicó que la herramienta está en garantía: el taller revisará la documentación y lo confirmará con la marca.</p>}
       {d.status === 'SOLICITADA' && (
         <div className="callout">
           <p>Su solicitud está registrada. <b>Traiga la herramienta al taller</b> para que la recibamos y la revisemos; hasta entonces no se hace nada.</p>

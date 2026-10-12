@@ -30,6 +30,7 @@ export async function cleanup(prisma: PrismaClient, domain: string) {
   await prisma.publicRequest.deleteMany({ where: { OR: [{ email: { endsWith: domain } }, { repairId: { in: rIds } }] } });
   await prisma.attachment.deleteMany({ where: { repairId: { in: rIds } } });
   await prisma.repair.deleteMany({ where: { id: { in: rIds } } });
+  await prisma.toolInvoice.deleteMany({ where: { tool: { customerId: { in: cIds } } } });
   await prisma.tool.deleteMany({ where: { customerId: { in: cIds } } });
   await prisma.user.updateMany({ where: { customerId: { in: cIds } }, data: { customerId: null } });
   await prisma.customer.deleteMany({ where: { id: { in: cIds } } });

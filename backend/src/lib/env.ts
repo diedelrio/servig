@@ -22,6 +22,8 @@ export const env = {
   uploadDir: process.env.UPLOAD_DIR ?? './uploads',
   /** Frontend compilado que la propia API sirve (imagen de producción). Si la carpeta no existe, no se sirve nada. */
   staticDir: process.env.STATIC_DIR ?? './public',
+  /** Webs que pueden incrustar el formulario público (/solicitar) en un iframe. Vacío = nadie. EMBED_ORIGINS="https://www.mitaller.es,https://mitaller.es" */
+  embedOrigins: (process.env.EMBED_ORIGINS ?? '').split(',').map((o) => o.trim()).filter(Boolean),
   quote: {
     defaultTaxRate: Number(process.env.DEFAULT_TAX_RATE ?? 21),
     validDays: Number(process.env.QUOTE_VALID_DAYS ?? 15),
@@ -66,6 +68,10 @@ export function productionProblems(v: NodeJS.ProcessEnv): string[] {
   // Sin esto, tras un balanceador toda petición parece venir de la misma IP: el límite de intentos sería global y la IP auditada, falsa.
   if (v.TRUST_PROXY === undefined || v.TRUST_PROXY === '') problems.push('TRUST_PROXY debe indicarse explícitamente (0 si no hay proxy delante; 1 detrás de un balanceador)');
   else if (!/^\d+$/.test(v.TRUST_PROXY)) problems.push('TRUST_PROXY debe ser un número entero (nº de proxys de confianza)');
+  // Se copian tal cual a la cabecera CSP: solo orígenes limpios (nada de comodines ni rutas ni comillas que rompan o amplíen la política).
+  for (const o of (v.EMBED_ORIGINS ?? '').split(',').map((x) => x.trim()).filter(Boolean)) {
+    if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(o)) problems.push(`EMBED_ORIGINS: «${o}» no es un origen https válido (p. ej. https://www.mitaller.es, sin barra final ni ruta)`);
+  }
   if (!v.SMTP_HOST || ['localhost', '127.0.0.1'].includes(v.SMTP_HOST)) problems.push('SMTP_HOST apunta a la máquina local: configura un proveedor de correo real');
   return problems;
 }

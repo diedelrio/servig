@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { access, mkdir, writeFile } from 'node:fs/promises';
+import { access, mkdir, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { env } from './env.js';
 import { HttpError } from './http.js';
@@ -17,6 +17,13 @@ export async function save(data: Buffer, ext: string): Promise<string> {
   await mkdir(join(root(), key.split('/')[0]), { recursive: true });
   await writeFile(path, data);
   return key;
+}
+
+/** Borra un archivo; si ya no existe no es un error (p. ej. el volumen se restauró sin él). */
+export async function remove(key: string) {
+  const path = resolve(root(), key);
+  if (!path.startsWith(root())) throw new Error('Ruta de almacenamiento inválida');
+  await unlink(path).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e; });
 }
 
 export async function read(key: string) {

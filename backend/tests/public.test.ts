@@ -43,7 +43,7 @@ const tokenIn = (type: string, to: string) => {
   return m ? decodeURIComponent(m.html.match(/token=([^"]+)"/)![1]) : null;
 };
 const request = (email: string, over: object = {}) =>
-  api('/api/public/requests', { method: 'POST', body: { name: 'Pedro Público', email, type: 'Taladro', brand: 'Bosch', model: 'GSB', declaredFault: 'No enciende', ...over } });
+  api('/api/public/requests', { method: 'POST', body: { name: 'Pedro Público', email, phone: '600111222', type: 'Taladro', brand: 'Bosch', model: 'GSB', declaredFault: 'No enciende', ...over } });
 const confirm = (token: string) => api('/api/public/requests/confirm', { method: 'POST', body: { token } });
 
 beforeAll(async () => {
@@ -162,7 +162,7 @@ describe('solicitud desde la web pública', () => {
     const email = uniq('exist');
     const account = await userWith('CLIENTE', email);
     const c = await api('/api/customers', { method: 'POST', auth: rec.token, body: { name: 'Nombre Original', email, phone: '611' } });
-    await request(email, { name: 'Otro Nombre', phone: '999' });
+    await request(email, { name: 'Otro Nombre', phone: '999888777' });
     const ok = await confirm(tokenIn('PUBLIC_REQUEST_CONFIRM', email)!);
     const repair = await prisma.repair.findFirstOrThrow({ where: { number: ok.json.number }, include: { customer: true } });
     expect(repair.customerId).toBe(c.json.id);
@@ -190,6 +190,8 @@ describe('solicitud desde la web pública', () => {
     expect(JSON.stringify(cat.json)).not.toContain('tools'); // solo nombres, nada de herramientas ni clientes
     expect((await request(uniq('v'), { type: undefined, brand: undefined, model: undefined })).status).toBe(400);
     expect((await request('no-es-un-correo')).status).toBe(400);
+    for (const phone of [undefined, '', '   ', '123', 'abc-defghi']) expect((await request(uniq('v'), { phone })).status, String(phone)).toBe(400); // el teléfono es obligatorio
+    expect((await request(uniq('v'), { phone: '+34 963 12 34 56' })).status).toBe(202);
     expect((await request(uniq('v'), { declaredFault: '' })).status).toBe(400);
     expect((await request(uniq('v'), { modelId: 99999999, type: undefined, brand: undefined, model: undefined })).status).toBe(400);
   });
@@ -286,5 +288,115 @@ describe('consulta sin cuenta', () => {
     const c = await confirmed();
     const id = (await prisma.repair.findFirstOrThrow({ where: { number: c.number } })).id;
     expect((await api(`/api/portal/repairs/${id}/quote/decision`, { method: 'POST', body: { decision: 'APPROVE' } })).status).toBe(401);
+  });
+});
+
+// ---------- Garantía declarada y factura de compra (RN-40) ----------
+
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(300_000, 9)]); // ~300 KB: supera el tope de 100 KB del resto de la API
+const invoice = (buf = PNG, filename = 'factura.png') => ({ filename, data: buf.toString('base64') });
+const warrantyReq = (email: string, over: object = {}) => request(email, { inWarranty: true, purchaseDate: '2026-03-01', invoice: invoice(), ...over });
+const auth = (t: string) => ({ authorization: `Bearer ${t}` });
+
+describe('pedido web con garantía y factura', () => {
+  it('con garantía exige fecha de compra y factura válidas; sin garantía no guarda nada', async () => {
+    const e = () => uniq('gar');
+    const bad = async (over: object, field: string) => {
+      const r = await warrantyReq(e(), over);
+      expect(r.status, field).toBe(400);
+      expect(JSON.stringify(r.json), field).toContain(field);
+    };
+    await bad({ purchaseDate: undefined }, 'purchaseDate');
+    await bad({ invoice: undefined }, 'invoice');
+    await bad({ purchaseDate: '2999-01-01' }, 'purchaseDate'); // futura
+    await bad({ purchaseDate: '01/03/2026' }, 'purchaseDate');
+    await bad({ invoice: invoice(Buffer.from('<script>alert(1)</script> no soy una imagen')) }, 'invoice'); // el contenido manda, no el nombre
+    await bad({ invoice: invoice(Buffer.alloc(5 * 1024 * 1024 + 1000, 1)) }, 'invoice'); // cabe en el cuerpo, pero supera los 5 MB de la factura
+    expect((await warrantyReq(e(), { invoice: invoice(Buffer.alloc(7 * 1024 * 1024, 1)) })).status).toBe(413); // ni siquiera cabe en el cuerpo
+    expect((await warrantyReq(e())).status).toBe(202);
+
+    // Sin garantía, lo que llegue de fecha/factura se ignora: no se guarda ni el archivo.
+    const free = e();
+    expect((await request(free, { inWarranty: false, purchaseDate: '2026-03-01', invoice: invoice() })).status).toBe(202);
+    expect(await prisma.publicRequest.findFirstOrThrow({ where: { email: free } })).toMatchObject({ inWarranty: false, purchaseDate: null, invoiceKey: null });
+  });
+
+  it('al confirmar, la herramienta queda con la fecha y la factura, y la reparación como garantía declarada sin eximir del presupuesto', async () => {
+    const email = uniq('gconf');
+    const account = await userWith('CLIENTE', email);
+    expect((await warrantyReq(email)).status).toBe(202);
+    const pending = await prisma.publicRequest.findFirstOrThrow({ where: { email } });
+    expect(pending).toMatchObject({ inWarranty: true, invoiceMime: 'image/png', invoiceSize: PNG.length });
+    expect(await prisma.toolInvoice.count({ where: { storageKey: pending.invoiceKey! } })).toBe(0); // hasta confirmar no es de nadie
+
+    const ok = await confirm(tokenIn('PUBLIC_REQUEST_CONFIRM', email)!);
+    expect(ok.status).toBe(200);
+    const repair = await prisma.repair.findFirstOrThrow({ where: { number: ok.json.number }, include: { tool: { include: { invoice: true } }, history: true } });
+    // RN-02: declarada no es validada. No se marca inWarranty ni se omite el presupuesto.
+    expect(repair).toMatchObject({ status: 'SOLICITADA', warrantyClaimed: true, inWarranty: false, requiresQuote: true });
+    expect(repair.tool.purchaseDate?.toISOString().slice(0, 10)).toBe('2026-03-01');
+    expect(repair.tool.invoice).toMatchObject({ filename: 'factura.png', mime: 'image/png', size: PNG.length, uploadedById: null, storageKey: pending.invoiceKey });
+    expect(repair.history[0].comment).toContain('garantía declarada');
+
+    // El personal la ve siempre que consulta la herramienta o la reparación…
+    const t = await fetch(`${base}/api/tools/${repair.toolId}/invoice`, { headers: auth(rec.token) });
+    expect(t.status).toBe(200);
+    expect(Buffer.from(await t.arrayBuffer()).equals(PNG)).toBe(true);
+    const det = await api(`/api/repairs/${repair.id}`, { auth: rec.token });
+    expect(det.json).toMatchObject({ warrantyClaimed: true, inWarranty: false });
+    expect(det.json.tool.invoice).toMatchObject({ filename: 'factura.png' });
+    expect(JSON.stringify(det.json)).not.toContain('storageKey');
+
+    // …y el cliente dueño, en su portal; otro cliente no.
+    const mine = await api(`/api/portal/repairs/${repair.id}`, { auth: account.token });
+    expect(mine.json).toMatchObject({ warrantyClaimed: true });
+    expect(mine.json.tool.invoice).toMatchObject({ filename: 'factura.png' });
+    expect(JSON.stringify(mine.json)).not.toContain('storageKey');
+    const dl = await fetch(`${base}/api/portal/repairs/${repair.id}/invoice`, { headers: auth(account.token) });
+    expect(dl.status).toBe(200);
+    expect(dl.headers.get('content-type')).toBe('image/png');
+    const other = await userWith('CLIENTE', uniq('otro'));
+    expect((await fetch(`${base}/api/portal/repairs/${repair.id}/invoice`, { headers: auth(other.token) })).status).not.toBe(200);
+
+    // La consulta sin cuenta nunca muestra documentos.
+    const link = tokenIn('REPAIR_STATUS_LINK', email)!;
+    expect(JSON.stringify((await api(`/api/public/status/${encodeURIComponent(link)}`)).json)).not.toMatch(/invoice|factura/i);
+  });
+
+  it('el cuerpo grande solo se admite en el pedido: el resto de la API conserva su tope', async () => {
+    const big = { receipt: 'x'.repeat(300_000), email: uniq('big') };
+    expect((await api('/api/public/lookup', { method: 'POST', body: big })).status).toBe(413);
+    expect((await warrantyReq(uniq('bigok'))).status).toBe(202); // ~400 KB en base64
+  });
+
+  it('las solicitudes sin confirmar se purgan con su factura; las confirmadas no se tocan', async () => {
+    const { purgeExpiredRequests } = await import('../src/modules/public/service.js');
+    const { env } = await import('../src/lib/env.js');
+    const { existsSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    const onDisk = (key: string) => existsSync(resolve(env.uploadDir, key));
+
+    const stale = uniq('purga');
+    await warrantyReq(stale);
+    const row = await prisma.publicRequest.findFirstOrThrow({ where: { email: stale } });
+    expect(onDisk(row.invoiceKey!)).toBe(true);
+
+    const kept = uniq('conf');
+    await warrantyReq(kept);
+    const done = await confirm(tokenIn('PUBLIC_REQUEST_CONFIRM', kept)!);
+    const keptRow = await prisma.publicRequest.findFirstOrThrow({ where: { email: kept } });
+
+    const old = new Date(Date.now() - 10 * 86_400_000);
+    await prisma.publicRequest.updateMany({ where: { email: { in: [stale, kept] } }, data: { expiresAt: old } });
+    const fresh = uniq('fresca');
+    await warrantyReq(fresh); // vigente: no se toca
+
+    await purgeExpiredRequests();
+    expect(await prisma.publicRequest.count({ where: { email: stale } })).toBe(0);
+    expect(onDisk(row.invoiceKey!)).toBe(false);
+    expect(await prisma.publicRequest.count({ where: { email: kept } })).toBe(1); // confirmada
+    expect(onDisk(keptRow.invoiceKey!)).toBe(true); // su factura es ahora de la herramienta
+    expect(await prisma.publicRequest.count({ where: { email: fresh } })).toBe(1);
+    expect(done.status).toBe(200);
   });
 });

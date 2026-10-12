@@ -8,6 +8,8 @@ import { getBusiness, getNumber } from '../../lib/settings.js';
 import { linkCustomerByEmail } from '../../lib/customerLink.js';
 import { resolveModel } from '../catalogs/service.js';
 import { nextNumber } from '../repairs/service.js';
+import { storeInvoiceFile } from '../customers/invoice.js';
+import * as storage from '../../lib/storage.js';
 
 /**
  * Flujo público (sin sesión). Nada se crea hasta que el dueño del email confirma desde su correo: así nadie puede llenar de
@@ -16,11 +18,18 @@ import { nextNumber } from '../repairs/service.js';
 
 const COOLDOWN_MS = 60_000; // espera mínima entre correos al mismo email o para la misma reparación
 const DAILY_MAX_PER_EMAIL = 5; // solicitudes pendientes por email y día
+/** Factura del pedido web: tope propio, menor que el de los adjuntos del personal (la sube alguien sin sesión). */
+export const PUBLIC_INVOICE_MAX_BYTES = 5 * 1024 * 1024;
+export const PUBLIC_INVOICE_MAX_BASE64 = Math.ceil(PUBLIC_INVOICE_MAX_BYTES / 3) * 4 + 8;
+/** Las solicitudes sin confirmar se conservan este tiempo tras vencer su enlace y luego se purgan (con su factura). */
+const PURGE_AFTER_MS = 3 * 86_400_000;
 
 export type RequestInput = {
-  name: string; email: string; phone?: string; modelId?: number
+  name: string; email: string; phone: string; modelId?: number
   type?: string; brand?: string; model?: string; serialNumber?: string
   declaredFault: string; notes?: string
+  /** Garantía declarada por el cliente; con ella llegan la fecha de compra (AAAA-MM-DD) y la factura ya decodificada. */
+  inWarranty?: boolean; purchaseDate?: string; invoice?: { filename: string; buffer: Buffer }
   /** Campo trampa: las personas no lo ven ni lo rellenan; un robot sí. */
   website?: string
 }
@@ -42,13 +51,20 @@ export async function createRequest(i: RequestInput, ip?: string) {
   const tool = i.modelId ? await resolveModel(i.modelId) : { modelId: null, type: i.type!, brand: i.brand!, model: i.model! };
   const token = newToken();
   const hours = await getNumber('link.publicConfirmHours');
-  const row = await prisma.publicRequest.create({
-    data: {
-      email, name: i.name, phone: i.phone || null, modelId: tool.modelId, type: tool.type, brand: tool.brand, model: tool.model,
-      serialNumber: i.serialNumber || null, declaredFault: i.declaredFault, notes: i.notes || null,
-      tokenHash: hashToken(token), expiresAt: minutes(hours * 60), ip: ip?.slice(0, 64),
-    },
-  });
+  // La factura solo se guarda si la solicitud llega hasta aquí (no es robot ni está frenada por la espera).
+  const warranty = !!i.inWarranty && !!i.purchaseDate && !!i.invoice;
+  const invoice = warranty ? await storeInvoiceFile(i.invoice!.buffer, i.invoice!.filename, PUBLIC_INVOICE_MAX_BYTES) : null;
+  const row = await prisma.publicRequest
+    .create({
+      data: {
+        email, name: i.name, phone: i.phone || null, modelId: tool.modelId, type: tool.type, brand: tool.brand, model: tool.model,
+        serialNumber: i.serialNumber || null, declaredFault: i.declaredFault, notes: i.notes || null,
+        inWarranty: warranty, purchaseDate: warranty ? new Date(i.purchaseDate + 'T00:00:00Z') : null,
+        invoiceFilename: invoice?.filename, invoiceKey: invoice?.storageKey, invoiceMime: invoice?.mime, invoiceSize: invoice?.size,
+        tokenHash: hashToken(token), expiresAt: minutes(hours * 60), ip: ip?.slice(0, 64),
+      },
+    })
+    .catch(async (e) => { if (invoice) await storage.remove(invoice.storageKey); throw e; });
   await sendEmail({
     to: email, type: 'PUBLIC_REQUEST_CONFIRM', entity: 'PublicRequest', entityId: String(row.id),
     ...publicRequestConfirmMail(i.name, token, hours),
@@ -74,17 +90,25 @@ export async function confirmRequest(token: string) {
       (await tx.customer.findUnique({ where: { email: r.email } })) ??
       (await tx.customer.create({ data: { name: r.name, email: r.email, phone: r.phone } }));
     const tool = await tx.tool.create({
-      data: { customerId: customer.id, type: r.type, brand: r.brand, model: r.model, serialNumber: r.serialNumber, modelId: r.modelId },
+      data: { customerId: customer.id, type: r.type, brand: r.brand, model: r.model, serialNumber: r.serialNumber, modelId: r.modelId, purchaseDate: r.purchaseDate },
     });
+    if (r.invoiceKey) {
+      // El archivo ya está guardado: solo se enlaza a la herramienta (queda visible siempre que se consulte).
+      await tx.toolInvoice.create({ data: { toolId: tool.id, filename: r.invoiceFilename ?? 'factura', storageKey: r.invoiceKey, mime: r.invoiceMime ?? 'application/octet-stream', size: r.invoiceSize ?? 0, uploadedById: null } });
+    }
     const rep = await tx.repair.create({
       data: {
         number: await nextNumber(tx), customerId: customer.id, toolId: tool.id, declaredFault: r.declaredFault,
         visualState: 'Pendiente de registrar al recibir la herramienta', notes: r.notes,
-        status: 'SOLICITADA', inWarranty: false, requiresQuote: true, receivedById: null,
+        // Garantía solo declarada: el personal la valida con la marca; no cambia inWarranty ni exime del presupuesto (RN-02).
+        status: 'SOLICITADA', inWarranty: false, warrantyClaimed: r.inWarranty, requiresQuote: true, receivedById: null,
       },
     });
     await tx.repairStatusHistory.create({
-      data: { repairId: rep.id, fromStatus: null, toStatus: 'SOLICITADA', userId: null, comment: 'Solicitud desde la web pública', origin: 'SYSTEM' },
+      data: {
+        repairId: rep.id, fromStatus: null, toStatus: 'SOLICITADA', userId: null, origin: 'SYSTEM',
+        comment: r.inWarranty ? 'Solicitud desde la web pública · garantía declarada por el cliente (pendiente de validar)' : 'Solicitud desde la web pública',
+      },
     });
     await tx.publicRequest.update({ where: { id: r.id }, data: { repairId: rep.id } });
     return { rep, customer };
@@ -92,9 +116,19 @@ export async function confirmRequest(token: string) {
   if (!repair) return confirmRequest(token); // la otra petición ya la creó: devuelve su resultado
 
   await linkCustomerByEmail(r.email); // si ya tenía cuenta del portal, la ve ahí
-  await audit('REPAIR_REQUESTED', 'Repair', repair.rep.id, null, { number: repair.rep.number, via: 'web', customerId: repair.customer.id }, r.ip ?? undefined);
+  await audit('REPAIR_REQUESTED', 'Repair', repair.rep.id, null, { number: repair.rep.number, via: 'web', customerId: repair.customer.id, ...(r.inWarranty ? { warrantyClaimed: true, invoice: !!r.invoiceKey } : {}) }, r.ip ?? undefined);
   await sendStatusLink(repair.rep.id, repair.rep.number, repair.customer.name, r.email, { welcome: true, tool: `${r.brand} ${r.model}`, fault: r.declaredFault });
   return { number: repair.rep.number, already: false };
+}
+
+/** Borra las solicitudes que nadie confirmó (y la factura que subieron). Las confirmadas no se tocan: su factura ya es de la herramienta. */
+export async function purgeExpiredRequests() {
+  const old = await prisma.publicRequest.findMany({ where: { confirmedAt: null, expiresAt: { lt: new Date(Date.now() - PURGE_AFTER_MS) } }, select: { id: true, invoiceKey: true } });
+  for (const r of old) {
+    if (r.invoiceKey) await storage.remove(r.invoiceKey);
+    await prisma.publicRequest.deleteMany({ where: { id: r.id, confirmedAt: null } });
+  }
+  return old.length;
 }
 
 /** Crea un enlace temporal de consulta (solo lectura) y lo envía al email de la ficha. */

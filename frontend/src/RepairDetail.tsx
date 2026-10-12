@@ -4,6 +4,7 @@ import { api, apiError } from './api'
 import { useAuth } from './auth'
 import { ORIGIN_LABEL, STATUS_LABEL, fmtDateTime } from './status'
 import type { Tool } from './ToolForm'
+import { InvoiceLink } from './invoice'
 import { DiagnosisPanel, QuotePanel } from './RepairPanels'
 import { SparePartsPanel } from './SparePartsPanel'
 import { RepairAudit } from './AdminPages'
@@ -11,7 +12,7 @@ import { RepairAudit } from './AdminPages'
 type Att = { id: number; filename: string; mime: string; size: number; createdAt: string; visibleToCustomer?: boolean }
 export type RepairFull = {
   id: number; number: string; status: string; receivedAt: string; declaredFault: string; visualState: string
-  accessories: string | null; notes: string | null; inWarranty: boolean; requiresQuote: boolean
+  accessories: string | null; notes: string | null; inWarranty: boolean; warrantyClaimed: boolean; requiresQuote: boolean
   customer: { id: number; name: string; taxId: string | null; email: string | null; phone: string | null; address: string | null }
   tool: Tool
   receivedBy: { firstName: string; lastName: string } | null // nulo en las solicitudes de la web pública
@@ -133,7 +134,8 @@ export default function RepairDetail() {
         <dt>Avería declarada</dt><dd>{r.declaredFault}</dd>
         <dt>Estado visual</dt><dd>{r.visualState}</dd>
         <dt>Accesorios</dt><dd>{r.accessories ?? '—'}</dd>
-        <dt>Garantía</dt><dd>{r.inWarranty ? 'Sí' : 'No'}{r.inWarranty && !r.requiresQuote && ' · sin presupuesto'}</dd>
+        <dt>Garantía</dt><dd>{r.inWarranty ? 'Sí' : 'No'}{r.inWarranty && !r.requiresQuote && ' · sin presupuesto'}{r.warrantyClaimed && <> · <b>declarada por el cliente</b>{!r.inWarranty && ' (pendiente de validar con la marca)'}</>}</dd>
+        <dt>Compra</dt><dd>{r.tool.purchaseDate ?? '—'} · <InvoiceLink url={`/tools/${r.tool.id}/invoice`} invoice={r.tool.invoice} /></dd>
         <dt>Observaciones</dt><dd>{r.notes ?? '—'}</dd>
       </dl>
 

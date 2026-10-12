@@ -8,7 +8,7 @@ GET `/users?search&role&status` · POST `/users` (crea e invita por email) · PA
 
 ## Clientes y herramientas
 GET `/customers?search` · POST `/customers` · GET `/customers/:id` (ficha con herramientas y cuenta de portal; luego reparaciones y presupuestos) · PATCH `/customers/:id`
-GET `/tools?customerId&search` · POST `/tools` · GET/PATCH `/tools/:id` (el dueño no se cambia). Sin borrado en el MVP.
+GET `/tools?customerId&search` · POST `/tools` · GET/PATCH `/tools/:id` (el dueño no se cambia). Sin borrado en el MVP. Factura de compra (RN-40): POST `/tools/:id/invoice` (`tool:update`; cuerpo binario crudo, nombre en `x-filename`; reemplaza la anterior) → metadatos · GET `/tools/:id/invoice` (`tool:read`; 404 si no hay). Las herramientas, la ficha del cliente y el detalle de la reparación incluyen `invoice` ({filename,mime,size,createdAt} o null; nunca la clave de almacenamiento).
 
 ## Reparaciones
 GET `/repairs?search&status&customerId` · POST `/repairs` (recepción; el cliente se deriva de la herramienta) · GET `/repairs/:id` (con historial, adjuntos y datos del taller para el resguardo) · POST `/repairs/:id/transition` (Fase 5)
@@ -48,7 +48,9 @@ GET `/repairs?filter=overdue|pendingQuote` se combina con `status` y `search`: e
 
 Catálogos: GET `/catalogs` (permiso `tool:read`) · POST/PUT/DELETE `/catalogs/{brands,types}[/:id]` {name} · POST/PUT/DELETE `/catalogs/models[/:id]` {name, brandId, toolTypeId} (solo ADMIN). Las herramientas aceptan `modelId` en lugar de type/brand/model.
 
+Portal (factura): GET `/portal/repairs/:id/invoice` (factura de la herramienta de una reparación propia); el detalle incluye `warrantyClaimed`, `tool.purchaseDate` y `tool.invoice`.
+
 Portal (nuevos): GET `/portal/tools` · POST `/portal/tools` (modelId o type/brand/model) · GET `/portal/catalogs` · POST `/portal/repairs` {toolId, declaredFault, notes?} → SOLICITADA · POST `/portal/repairs/:id/cancel`. El personal registra la recepción con POST `/repairs/:id/transition` {to:"RECIBIDO", reception:{visualState, accessories?}}.
 
-Web pública (sin sesión): GET `/public/catalogs` · POST `/public/requests` {name,email,phone?,modelId|type+brand+model,serialNumber?,declaredFault,notes?} → 202 (genérico) · POST `/public/requests/confirm` {token} → {number} · POST `/public/lookup` {receipt,email} → 202 (genérico) · GET `/public/status/:token` (solo lectura). El enlace de presupuesto `POST /public/quote-approval/:token/decision` ya no decide: 403 `LOGIN_REQUIRED` (RN-35).
+Web pública (sin sesión): GET `/public/catalogs` · POST `/public/requests` {name,email,phone (obligatorio, ≥ 6 cifras),modelId|type+brand+model,serialNumber?,inWarranty?,purchaseDate? (AAAA-MM-DD),invoice? {filename,data: base64, ≤ 5 MB} — con `inWarranty` son obligatorias `purchaseDate` e `invoice` —,declaredFault,notes?} → 202 (genérico) · POST `/public/requests/confirm` {token} → {number} · POST `/public/lookup` {receipt,email} → 202 (genérico) · GET `/public/status/:token` (solo lectura). El enlace de presupuesto `POST /public/quote-approval/:token/decision` ya no decide: 403 `LOGIN_REQUIRED` (RN-35).
 Resguardo contable: PUT `/repairs/:id/accounting-receipt` {number|""} (permiso `repair:accounting`).

@@ -8,6 +8,7 @@ import { audit } from '../../lib/audit.js';
 import { sendEmail } from '../../lib/email.js';
 import { repairRequestedMail } from '../../lib/emailTemplates.js';
 import { createTool, listTools } from '../customers/service.js';
+import { getToolInvoice, invoiceMeta } from '../customers/invoice.js';
 import { nextNumber } from '../repairs/service.js';
 import { transitionRepair } from '../repairs/workflow.js';
 
@@ -48,7 +49,7 @@ export async function getRepair(customerId: number, id: number) {
     where: { id, customerId },
     include: {
       customer: true,
-      tool: true,
+      tool: { include: { invoice: invoiceMeta } },
       history: { orderBy: { createdAt: 'asc' }, select: { toStatus: true, createdAt: true } },
       diagnoses: { where: { visibleToCustomer: true }, orderBy: { createdAt: 'asc' }, select: { text: true, createdAt: true } },
       attachments: { where: { visibleToCustomer: true }, orderBy: { createdAt: 'asc' }, select: { id: true, filename: true, mime: true, size: true, createdAt: true } },
@@ -65,8 +66,8 @@ export async function getRepair(customerId: number, id: number) {
 
   return {
     id: r.id, number: r.number, status: r.status, receivedAt: r.receivedAt,
-    tool: { type: r.tool.type, brand: r.tool.brand, model: r.tool.model, serialNumber: r.tool.serialNumber },
-    declaredFault: r.declaredFault, inWarranty: r.inWarranty,
+    tool: { type: r.tool.type, brand: r.tool.brand, model: r.tool.model, serialNumber: r.tool.serialNumber, purchaseDate: r.tool.purchaseDate?.toISOString().slice(0, 10) ?? null, invoice: r.tool.invoice },
+    declaredFault: r.declaredFault, inWarranty: r.inWarranty, warrantyClaimed: r.warrantyClaimed,
     timeline: r.history.map((h) => ({ status: h.toStatus, at: h.createdAt })),
     diagnoses: r.diagnoses,
     quote: visible && {
@@ -86,6 +87,13 @@ export async function getRepair(customerId: number, id: number) {
       visualState: r.visualState, accessories: r.accessories, notes: r.notes, warrantyExpiresAt: r.tool.warrantyExpiresAt?.toISOString().slice(0, 10) ?? null,
     },
   };
+}
+
+/** Factura de compra de la herramienta de una reparación propia. */
+export async function getInvoice(customerId: number, repairId: number) {
+  const r = await prisma.repair.findFirst({ where: { id: repairId, customerId }, select: { toolId: true } });
+  if (!r) throw new HttpError(404, 'Reparación no encontrada');
+  return getToolInvoice(r.toolId);
 }
 
 export async function getAttachment(customerId: number, repairId: number, attId: number) {

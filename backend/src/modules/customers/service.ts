@@ -4,6 +4,7 @@ import { prisma } from '../../lib/prisma.js';
 import { audit } from '../../lib/audit.js';
 import { HttpError } from '../../lib/http.js';
 import { linkCustomerByEmail } from '../../lib/customerLink.js';
+import { invoiceMeta } from './invoice.js';
 
 /** '' → null; así vaciar un campo en la edición lo borra. */
 const nullify = <T extends Record<string, unknown>>(o: T) =>
@@ -35,7 +36,7 @@ export async function getCustomer(id: number) {
   const c = await prisma.customer.findUnique({
     where: { id },
     include: {
-      tools: { orderBy: { createdAt: 'desc' } },
+      tools: { orderBy: { createdAt: 'desc' }, include: { invoice: invoiceMeta } },
       users: { select: { id: true, email: true, status: true } },
       repairs: {
         orderBy: { receivedAt: 'desc' },
@@ -110,12 +111,12 @@ export async function listTools(q: { customerId?: number; search?: string }) {
   const where: Prisma.ToolWhereInput = {};
   if (q.customerId) where.customerId = q.customerId;
   if (q.search) where.OR = ['type', 'brand', 'model', 'serialNumber'].map((f) => ({ [f]: { contains: q.search, mode: 'insensitive' } }));
-  const rows = await prisma.tool.findMany({ where, include: { customer: { select: { id: true, name: true } } }, orderBy: { createdAt: 'desc' }, take: 200 });
+  const rows = await prisma.tool.findMany({ where, include: { customer: { select: { id: true, name: true } }, invoice: invoiceMeta }, orderBy: { createdAt: 'desc' }, take: 200 });
   return rows.map((t) => ({ ...toolView(t), customer: t.customer }));
 }
 
 export async function getTool(id: number) {
-  const t = await prisma.tool.findUnique({ where: { id }, include: { customer: { select: { id: true, name: true } } } });
+  const t = await prisma.tool.findUnique({ where: { id }, include: { customer: { select: { id: true, name: true } }, invoice: invoiceMeta } });
   if (!t) throw new HttpError(404, 'Herramienta no encontrada');
   return { ...toolView(t), customer: t.customer };
 }

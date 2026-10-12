@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { validate } from '../../lib/http.js';
+import { sniff } from '../../lib/fileType.js';
+import { INVOICE_FORMAT_MESSAGE } from '../customers/invoice.js';
 import { limit } from '../../lib/rateLimit.js';
 import { listCatalogs } from '../catalogs/service.js';
 import * as s from './service.js';
@@ -9,11 +11,25 @@ import * as s from './service.js';
 export const publicRouter = Router();
 
 const text = (max: number) => z.string().trim().max(max).optional();
+
+// La factura viaja en el propio JSON (base64): así solo se guarda si la solicitud se acepta. Se comprueba el contenido real, no la extensión.
+const invoiceSchema = z
+  .object({ filename: z.string().trim().min(1).max(150), data: z.string().min(1).max(s.PUBLIC_INVOICE_MAX_BASE64) })
+  .transform((v, ctx) => {
+    const buffer = Buffer.from(v.data, 'base64');
+    if (!buffer.length) ctx.addIssue({ code: 'custom', message: 'Archivo vacío' });
+    else if (buffer.length > s.PUBLIC_INVOICE_MAX_BYTES) ctx.addIssue({ code: 'custom', message: `La factura supera el máximo de ${s.PUBLIC_INVOICE_MAX_BYTES / 1024 / 1024} MB` });
+    else if (!sniff(buffer)) ctx.addIssue({ code: 'custom', message: INVOICE_FORMAT_MESSAGE });
+    return { filename: v.filename, buffer };
+  });
+
+/** Fecha de compra: AAAA-MM-DD, no futura (un día de margen por la zona horaria). */
+const purchaseDate = z.iso.date('Fecha inválida').refine((d) => d <= new Date(Date.now() + 86_400_000).toISOString().slice(0, 10), 'La fecha de compra no puede ser futura').refine((d) => d >= '1990-01-01', 'Fecha inválida');
 const requestSchema = z
   .object({
     name: z.string().trim().min(1, 'Indique su nombre').max(150),
     email: z.string().trim().toLowerCase().pipe(z.email('Email inválido')),
-    phone: text(40),
+    phone: z.string().trim().max(40).refine((p) => /^[+\d][\d\s().-]*$/.test(p) && p.replace(/\D/g, '').length >= 6, 'Indique un teléfono de contacto válido'),
     modelId: z.number().int().positive().optional(),
     type: z.string().trim().max(80).optional(),
     brand: z.string().trim().max(80).optional(),
@@ -21,9 +37,17 @@ const requestSchema = z
     serialNumber: text(80),
     declaredFault: z.string().trim().min(3, 'Describa la avería').max(2000),
     notes: text(2000),
+    // Garantía que declara el cliente: con ella se piden la fecha de compra y la copia de la factura. El personal la valida con la marca.
+    inWarranty: z.boolean().optional(),
+    purchaseDate: purchaseDate.optional(),
+    invoice: invoiceSchema.optional(),
     website: text(200),
   })
   .superRefine((v, ctx) => {
+    if (v.inWarranty) {
+      if (!v.purchaseDate) ctx.addIssue({ code: 'custom', path: ['purchaseDate'], message: 'Indique la fecha de compra' });
+      if (!v.invoice) ctx.addIssue({ code: 'custom', path: ['invoice'], message: 'Adjunte la copia de la factura' });
+    }
     if (v.modelId) return;
     for (const [f, msg] of [['type', 'El tipo es obligatorio'], ['brand', 'La marca es obligatoria'], ['model', 'El modelo es obligatorio']] as const) {
       if (!v[f]) ctx.addIssue({ code: 'custom', path: [f], message: msg });

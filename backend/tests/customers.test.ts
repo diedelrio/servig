@@ -62,6 +62,7 @@ afterAll(async () => {
   await prisma.refreshToken.deleteMany({ where });
   await prisma.auditLog.deleteMany({ where: { userId: { in: users.map((u) => u.id) } } });
   await prisma.user.deleteMany({ where: { email: { endsWith: DOMAIN } } });
+  await prisma.toolInvoice.deleteMany({ where: { tool: { customerId: { in: customers.map((c) => c.id) } } } });
   await prisma.tool.deleteMany({ where: { customerId: { in: customers.map((c) => c.id) } } });
   await prisma.customer.deleteMany({ where: { id: { in: customers.map((c) => c.id) } } });
   server.close();
@@ -220,5 +221,74 @@ describe('vinculación cuenta CLIENTE ↔ cliente por email (RN-09)', () => {
     const tec = await userWith('TECNICO');
     await newCustomer(rec.token, { email: tec.email });
     expect((await api('/api/auth/me', { auth: tec.token })).json.customerId).toBeNull();
+  });
+});
+
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(60, 7)]);
+const PDF = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(60, 1)]);
+const putInvoice = (token: string, toolId: number, body: Buffer, name = 'factura.png') =>
+  fetch(`${base}/api/tools/${toolId}/invoice`, {
+    method: 'POST', body: new Uint8Array(body),
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/octet-stream', 'x-filename': encodeURIComponent(name) },
+  });
+const getInvoice = (token: string, toolId: number) => fetch(`${base}/api/tools/${toolId}/invoice`, { headers: { authorization: `Bearer ${token}` } });
+
+describe('factura de compra de la herramienta', () => {
+  it('se adjunta, se descarga y se ve en la herramienta y en la ficha del cliente, sin exponer la clave de almacenamiento', async () => {
+    const rec = await userWith('RECEPCION');
+    const c = await newCustomer(rec.token);
+    const t = await api('/api/tools', { method: 'POST', auth: rec.token, body: { customerId: c.json.id, type: 'Taladro', brand: 'Bosch', model: 'GSB', purchaseDate: '2026-01-15' } });
+    expect(t.status).toBe(201);
+    expect((await getInvoice(rec.token, t.json.id)).status).toBe(404); // aún sin factura
+    expect((await api(`/api/tools/${t.json.id}`, { auth: rec.token })).json.invoice).toBeNull();
+
+    const up = await putInvoice(rec.token, t.json.id, PNG, 'Factura Bosch ñ.png');
+    expect(up.status).toBe(201);
+    const meta = await up.json();
+    expect(meta).toMatchObject({ filename: 'Factura Bosch ñ.png', mime: 'image/png', size: PNG.length });
+    expect(JSON.stringify(meta)).not.toContain('storageKey');
+
+    const dl = await getInvoice(rec.token, t.json.id);
+    expect(dl.status).toBe(200);
+    expect(dl.headers.get('content-type')).toBe('image/png');
+    expect(dl.headers.get('content-security-policy')).toContain('sandbox');
+    expect(Buffer.from(await dl.arrayBuffer()).equals(PNG)).toBe(true);
+
+    const one = await api(`/api/tools/${t.json.id}`, { auth: rec.token });
+    expect(one.json.invoice).toMatchObject({ filename: 'Factura Bosch ñ.png', mime: 'image/png' });
+    expect(JSON.stringify(one.json)).not.toContain('storageKey');
+    const list = await api(`/api/tools?customerId=${c.json.id}`, { auth: rec.token });
+    expect(list.json[0].invoice).toMatchObject({ mime: 'image/png' });
+    const ficha = await api(`/api/customers/${c.json.id}`, { auth: rec.token });
+    expect(ficha.json.tools[0].invoice).toMatchObject({ mime: 'image/png' });
+    expect(await prisma.auditLog.count({ where: { action: 'TOOL_INVOICE_SET', entityId: String(t.json.id) } })).toBe(1);
+  });
+
+  it('subir otra la reemplaza (una por herramienta); solo JPG, PNG, WebP o PDF reales; permisos', async () => {
+    const rec = await userWith('RECEPCION');
+    const tec = await userWith('TECNICO');
+    const cli = await userWith('CLIENTE');
+    const c = await newCustomer(rec.token);
+    const t = await api('/api/tools', { method: 'POST', auth: rec.token, body: { customerId: c.json.id, type: 'Sierra', brand: 'Makita', model: 'X1' } });
+
+    await putInvoice(rec.token, t.json.id, PNG, 'uno.png');
+    const before = await prisma.toolInvoice.findUniqueOrThrow({ where: { toolId: t.json.id } });
+    expect((await putInvoice(rec.token, t.json.id, PDF, 'dos.pdf')).status).toBe(201);
+    expect(await prisma.toolInvoice.count({ where: { toolId: t.json.id } })).toBe(1);
+    const after = await prisma.toolInvoice.findUniqueOrThrow({ where: { toolId: t.json.id } });
+    expect(after).toMatchObject({ filename: 'dos.pdf', mime: 'application/pdf' });
+    expect(after.storageKey).not.toBe(before.storageKey);
+    expect((await getInvoice(rec.token, t.json.id)).headers.get('content-type')).toBe('application/pdf');
+
+    // El contenido manda, no el nombre ni el Content-Type declarado.
+    const fake = await putInvoice(rec.token, t.json.id, Buffer.from('<script>alert(1)</script> no soy una imagen'), 'falsa.png');
+    expect(fake.status).toBe(415);
+    expect((await putInvoice(rec.token, t.json.id, Buffer.alloc(0))).status).toBe(400);
+    expect((await putInvoice(rec.token, 99999999, PNG)).status).toBe(404);
+
+    expect((await putInvoice(tec.token, t.json.id, PNG)).status).toBe(403); // el técnico lee pero no sube
+    expect((await getInvoice(tec.token, t.json.id)).status).toBe(200);
+    expect((await getInvoice(cli.token, t.json.id)).status).toBe(403);
+    expect((await fetch(`${base}/api/tools/${t.json.id}/invoice`)).status).toBe(401);
   });
 });

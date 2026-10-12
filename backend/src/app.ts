@@ -28,19 +28,20 @@ import { catalogsRouter } from './modules/catalogs/routes.js';
 export const app = express();
 
 app.set('trust proxy', env.trustProxy);
-app.use(
+// La app no necesita nada de terceros. blob: para mostrar las fotos descargadas con el token.
+const securityHeaders = (frameAncestors: string[], frameguard: boolean) =>
   helmet({
-    contentSecurityPolicy: {
-      useDefaults: true,
-      directives: {
-        // La app no necesita nada de terceros. blob: para mostrar las fotos descargadas con el token; nadie puede incrustarla en un iframe.
-        'img-src': ["'self'", 'data:', 'blob:'],
-        'frame-ancestors': ["'none'"],
-      },
-    },
-  }),
-);
+    contentSecurityPolicy: { useDefaults: true, directives: { 'img-src': ["'self'", 'data:', 'blob:'], 'frame-ancestors': frameAncestors } },
+    xFrameOptions: frameguard,
+  });
+const strictHeaders = securityHeaders(["'none'"], true);
+// Únicas páginas que pueden ir en un iframe (los formularios públicos de pedir y consultar una reparación), solo en los orígenes autorizados.
+const EMBEDDABLE_PATHS = new Set(['/solicitar', '/consulta']);
+const embeddableHeaders = env.embedOrigins.length ? securityHeaders(env.embedOrigins, false) : strictHeaders;
+app.use((req, res, next) => (EMBEDDABLE_PATHS.has(req.path) ? embeddableHeaders : strictHeaders)(req, res, next));
 app.use(cors({ origin: env.frontendUrl, credentials: true }));
+// El pedido público puede llevar la factura (base64): tope de cuerpo mayor que el resto de la API, con el límite por IP aplicado antes de leerlo.
+app.post('/api/public/requests', limit(10, 60), express.json({ limit: '8mb' }));
 app.use(express.json());
 app.use(cookieParser());
 app.use(rejectNul);
