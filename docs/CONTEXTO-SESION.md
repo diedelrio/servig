@@ -38,7 +38,8 @@ npm install && npx prisma migrate dev && npm run seed && npm run dev   # API htt
 cd frontend && npm install && npm run dev                              # http://localhost:5173
 ```
 - Tests: `cd backend && npm test` (usa la base de desarrollo, en paralelo; cada archivo borra solo sus datos con `tests/cleanup.ts`). Typecheck: `npm run typecheck`. Frontend: `npm run build` y `npx oxlint src`.
-- Credenciales **solo de desarrollo**: admin `admin@servig.local` / `Admin12345!x`; cliente demo `cliente.demo@servig.local` / `Cliente12345!x`. En la base de otra máquina solo existirá el admin del seed.
+- Credenciales **solo de desarrollo**: admin `admin@servig.local` / `Admin12345!x` (lo crea `npm run seed`).
+- **Datos de demostración**: `cd backend && npm run seed:demo` (o `npm run seed:demo -- --reset` para borrarlos y recrearlos; nunca corre en producción). Crea personal (`admin@`, `recepcion@`, `tecnico@`, `tecnico2@demo.servig.local`, contraseña `Demo12345!x`), 2 clientes con portal (`cliente.demo@demo.servig.local` y `martinez@demo.servig.local`, contraseña `Cliente12345!x`) y 3 clientes sin cuenta; 15 herramientas (6 con factura) y 15 reparaciones en los 12 estados (con presupuestos, repuestos, diagnósticos, un pedido web con garantía declarada y 2 atrasadas). Todo lleva emails `@demo.servig.local`: así se reconoce y el `--reset` no toca nada real. Código: `backend/src/seedDemo.ts`.
 - Los correos de desarrollo NO salen: llegan a Mailpit (http://localhost:8025).
 
 ## 5. Decisiones tomadas (no re-discutir salvo que el dueño lo pida)
