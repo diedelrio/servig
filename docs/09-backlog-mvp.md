@@ -73,3 +73,21 @@ Tests de reglas críticas, revisión de seguridad, guía de despliegue.
 
 ## COULD (futuro)
 Stock real, WhatsApp/SMS, firma manuscrita, 2FA, UI de permisos, reportes.
+
+
+## Ampliaciones posteriores al MVP (implementadas)
+## EPIC 13 · Pedidos del cliente — MUST
+**HU-13.1** Pedir una reparación desde el portal (SOLICITADA, RN-33). **HU-13.2** Pedido público sin cuenta en 3 pasos, con confirmación por correo y embebible (RN-36, RN-39). **HU-13.3** Consulta sin cuenta por enlace temporal (RN-37).
+- Given un visitante sin cuenta, When envía el pedido, Then no se crea nada hasta que confirma desde su correo.
+- Given el paso 1 sin teléfono o el paso 2 sin herramienta, When pulsa «Siguiente», Then no avanza y se marca el campo.
+
+## EPIC 14 · Garantía y factura — MUST
+**HU-14.1** Declarar garantía con fecha de compra y copia de la factura en el pedido web (RN-40). **HU-14.2** Adjuntar la factura al registrar o editar una herramienta. **HU-14.3** Ver la factura siempre que se consulte la herramienta.
+- Given garantía declarada, When envía sin fecha o sin factura, Then 400 y vuelve al paso 2.
+- Given una herramienta con factura, When la consulta el personal o su cliente dueño, Then puede abrirla; otro cliente no.
+
+## EPIC 15 · Administración — SHOULD
+**HU-15.1** Catálogos de marcas, tipos y modelos (RN-31). **HU-15.2** Parámetros del negocio y del sistema editables (RN-30, RN-32). **HU-15.3** Nº de resguardo del sistema contable (RN-38). **HU-15.4** Inicio del portal con contadores (RN-34).
+
+## Pendiente
+Acción «Validar garantía» (pasar la garantía de declarada a validada, con la marca), pedido con garantía y factura desde el portal del cliente, varios impuestos con nombre.

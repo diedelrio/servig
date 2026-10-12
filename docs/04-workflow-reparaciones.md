@@ -4,10 +4,12 @@
 
 | Desde | Hacia | Roles |
 |---|---|---|
+| SOLICITADA (pedido del cliente: la herramienta aún no llegó) | RECIBIDO (se registra estado visual y accesorios al recibirla) | RECEPCION, ADMIN |
+| SOLICITADA | CANCELADO | CLIENTE, RECEPCION, ADMIN |
 | RECIBIDO | EN_REVISION | TECNICO, ADMIN |
 | EN_REVISION | PRESUPUESTO_PENDIENTE_APROBACION (al enviar presupuesto) | TECNICO, ADMIN |
 | EN_REVISION | EN_REPARACION (solo si `requiresQuote=false`) | TECNICO, ADMIN |
-| PRESUPUESTO_PENDIENTE_APROBACION | PRESUPUESTO_APROBADO / PRESUPUESTO_RECHAZADO | CLIENTE (enlace/portal), sistema |
+| PRESUPUESTO_PENDIENTE_APROBACION | PRESUPUESTO_APROBADO / PRESUPUESTO_RECHAZADO | CLIENTE (solo en el portal, con usuario; RN-35), sistema |
 | PRESUPUESTO_PENDIENTE_APROBACION | EN_REVISION (retirar presupuesto para corregirlo; interna, con motivo) | TECNICO, ADMIN |
 | PRESUPUESTO_APROBADO | PEDIDO_REPUESTOS_MARCA | TECNICO, ADMIN |
 | PRESUPUESTO_APROBADO | EN_REPARACION | TECNICO, ADMIN |
@@ -19,6 +21,8 @@
 | cualquiera no final | CANCELADO | ADMIN, RECEPCION |
 
 Estados finales: ENTREGADO, CANCELADO.
+
+`SOLICITADA` es el punto de entrada de los pedidos del portal y de la web pública (RN-33, RN-36): siempre con presupuesto obligatorio. La garantía que declare el cliente en el pedido web (`warrantyClaimed`) no cambia estas reglas: no exime del presupuesto (RN-02) hasta que el personal la valide con la marca (RN-40).
 
 ## Historial
 Cada transición inserta una fila en `RepairStatusHistory`: estado anterior, nuevo, fecha/hora, usuario, comentario, origen (STAFF | CUSTOMER_LINK | CUSTOMER_PORTAL | SYSTEM). Solo INSERT.
