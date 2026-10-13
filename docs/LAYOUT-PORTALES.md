@@ -15,6 +15,10 @@ Stack: React 19, react-router-dom 7 (`NavLink`), react-icons (`fa`, `hi2`, `md`)
 
 ## 1. Design tokens (idénticos en ambos portales salvo medidas)
 
+> **Estilo actual: «Apple» (oct-2026).** La tabla de abajo es la del diseño original y ya no manda: la fuente de verdad son los tokens de `frontend/src/index.css` y las reglas de `layout/layout.css`. Lo que cambió: fondo gris `#f5f5f7` y superficies blancas con esquinas de 18–24 px y sombras casi imperceptibles; cabeceras y barras laterales de **vidrio translúcido** (`backdrop-filter: saturate(180%) blur(22px)`) en lugar de la barra negra; botones en **píldora** (secundario gris, destructivo tintado en rojo); campos con foco en anillo naranja de 4 px; tablas sin mayúsculas y con separadores finos; insignias tintadas sin borde; el asistente de pasos como **control segmentado**; tipografía del sistema (`-apple-system`/SF Pro en dispositivos Apple, Inter como respaldo; ya no se usa Montserrat); alturas de cabecera de 52 px (taller) y 56 px (cliente). El único color de marca es `--primary` (naranja `#ff6600`): cambiar los tokens `--primary*` cambia todo el acento.
+>
+> **Tema oscuro:** automático según el sistema (`prefers-color-scheme`) y, además, selector **Auto / Claro / Oscuro** en el menú de usuario (se recuerda en `localStorage`, clave `theme`). Los colores oscuros son los mismos tokens redefinidos en `index.css` (dos bloques idénticos: `@media (prefers-color-scheme: dark) :root:not([data-theme='light'])` y `:root[data-theme='dark']`; mantenerlos sincronizados). `public/theme-init.js` aplica la elección antes de pintar (archivo aparte porque la CSP no admite scripts en línea) y `src/theme.ts` la cambia desde la interfaz. Al **imprimir** (resguardo, presupuesto) siempre sale en claro. Al añadir estilos, usar tokens (`var(--surface)`, `var(--ink)`…) y nunca colores fijos, para que funcionen en los dos temas.
+
 | Token | Valor | Uso |
 |---|---|---|
 | Primario | `#ff6600` (naranja de https://servigonzalez.onrender.com; texto sobre claro `#c2410c`) | activos, botones, avatar |

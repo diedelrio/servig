@@ -114,6 +114,7 @@ El pedido de reparación público (`/solicitar`, 3 pasos: datos de contacto, her
 </script>
 ```
 
+- **Tema:** dentro del iframe el formulario va siempre en **claro** (aunque el visitante use modo oscuro) para no desentonar con una web clara. Si la web anfitriona es oscura, añadir `?theme=dark` al `src` (`.../solicitar?theme=dark`); con `?theme=auto` sigue el modo del visitante.
 - Dentro del iframe se oculta el logo y el marco (los pone la web anfitriona); los enlaces «Consultar una reparación» y «Ya tengo cuenta» se abren en pestaña nueva.
 - El formulario no usa cookies ni sesión, así que funciona aunque el navegador bloquee las cookies de terceros. Los enlaces de los correos (confirmar solicitud, ver estado) abren la app en su propia pestaña.
 - Si la web no está en `EMBED_ORIGINS`, el navegador bloquea el iframe (error de CSP `frame-ancestors` en su consola).

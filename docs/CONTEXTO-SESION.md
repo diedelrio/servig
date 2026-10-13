@@ -27,7 +27,7 @@ Fases 0–12 del `mvp.md` más lo posterior:
 - **Web pública sin cuenta**: `/solicitar` (pide la reparación; nada se crea hasta confirmar desde el correo), `/solicitud/confirmar`, `/consulta` (nº de resguardo + email → enlace temporal de solo lectura).
 - **Garantía y factura de compra** (RN-40): el pedido web pide en el paso 2 «en garantía» + fecha de compra + factura; la factura es de la herramienta y se ve en la herramienta, la ficha del cliente, el detalle de la reparación, la recepción y el portal.
 - **Nº de resguardo del sistema contable** (`Repair.accountingReceipt`): lo carga a mano ADMIN/RECEPCION (permiso `repair:accounting`); se busca y se audita; vale también en la consulta anónima.
-- Tema alineado a servigonzalez.onrender.com (naranja `#ff6600`, cabeceras negras, Inter + Montserrat) y logo "SG" (`frontend/public/logo.png`, `favicon.png`).
+- Interfaz de estilo «Apple» (fondo gris claro, cabeceras de vidrio translúcido, botones en píldora, tipografía del sistema con Inter de respaldo; acento naranja `#ff6600` de la marca, tokens en `frontend/src/index.css`, ver `docs/LAYOUT-PORTALES.md` §1; **modo oscuro** automático + selector Auto/Claro/Oscuro en el menú de usuario; el iframe va en claro salvo `?theme=dark|auto`) y logo "SG" (`frontend/public/logo.png`, `favicon.png`).
 - Endurecimiento de producción: validación de variables (`productionProblems()`), `TRUST_PROXY` obligatorio, CSP, auditoría con IP, correos sin cuerpo guardado para los que llevan enlace.
 
 ## 4. Cómo levantarlo (desarrollo)
