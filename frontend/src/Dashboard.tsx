@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, apiError } from './api'
 import { STATUS_LABEL } from './status'
+import { Loading } from './Spinner'
 
 type Data = {
-  counts: Record<'requested' | 'received' | 'inReview' | 'pendingQuote' | 'awaitingApproval' | 'approved' | 'awaitingParts' | 'inRepair' | 'readyForPickup' | 'overdue' | 'rejected' | 'repaired', number>
+  counts: Record<'requested' | 'pickups' | 'received' | 'inReview' | 'pendingQuote' | 'awaitingApproval' | 'approved' | 'awaitingParts' | 'partsReady' | 'inRepair' | 'readyForPickup' | 'overdue' | 'rejected' | 'repaired', number>
   overdue: { id: number; number: string; status: string; customerName: string; tool: string; daysInStatus: number; thresholdDays: number }[]
   thresholds: Record<string, number>
 }
@@ -22,7 +23,9 @@ const TILES: { key: keyof Data['counts']; label: string; to: string; tone?: 'war
   { key: 'overdue', label: 'Atrasadas', to: '/repairs?filter=overdue', tone: 'bad' },
 ]
 const EXTRA: typeof TILES = [
+  { key: 'partsReady', label: 'Con todos los repuestos recibidos (ya se pueden reparar)', to: '/repairs?status=PEDIDO_REPUESTOS_MARCA', tone: 'good' },
   { key: 'requested', label: 'Solicitadas por clientes (esperando la herramienta)', to: '/repairs?status=SOLICITADA', tone: 'warn' },
+  { key: 'pickups', label: 'Recogidas a domicilio por hacer', to: '/repairs?status=SOLICITADA&delivery=PICKUP', tone: 'warn' },
   { key: 'rejected', label: 'Rechazadas (decidir qué hacer)', to: '/repairs?status=PRESUPUESTO_RECHAZADO' },
   { key: 'repaired', label: 'Reparadas (falta avisar)', to: '/repairs?status=REPARADO' },
 ]
@@ -31,14 +34,14 @@ export default function Dashboard() {
   const [d, setD] = useState<Data | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
-    const load = () => api.get<Data>('/dashboard').then((r) => setD(r.data)).catch((e) => setError(apiError(e).message))
-    load()
-    const t = setInterval(load, 60_000) // se refresca solo mientras está abierto
+    const load = (silent: boolean) => api.get<Data>('/dashboard', { silent }).then((r) => setD(r.data)).catch((e) => setError(apiError(e).message))
+    load(false)
+    const t = setInterval(() => load(true), 60_000) // se refresca solo mientras está abierto (sin spinner: nadie lo ha pedido)
     return () => clearInterval(t)
   }, [])
 
   if (error) return <p className="error">{error}</p>
-  if (!d) return <p>Cargando…</p>
+  if (!d) return <Loading />
 
   const tile = (t: (typeof TILES)[number]) => {
     const n = d.counts[t.key]

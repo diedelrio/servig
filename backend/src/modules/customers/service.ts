@@ -5,6 +5,7 @@ import { audit } from '../../lib/audit.js';
 import { HttpError } from '../../lib/http.js';
 import { linkCustomerByEmail } from '../../lib/customerLink.js';
 import { invoiceMeta } from './invoice.js';
+import { cleanAddress } from './addresses.js';
 
 /** '' → null; así vaciar un campo en la edición lo borra. */
 const nullify = <T extends Record<string, unknown>>(o: T) =>
@@ -37,6 +38,7 @@ export async function getCustomer(id: number) {
     where: { id },
     include: {
       tools: { orderBy: { createdAt: 'desc' }, include: { invoice: invoiceMeta } },
+      addresses: { orderBy: [{ isDefault: 'desc' }, { id: 'asc' }] },
       users: { select: { id: true, email: true, status: true } },
       repairs: {
         orderBy: { receivedAt: 'desc' },
@@ -67,8 +69,11 @@ export async function getCustomer(id: number) {
 }
 
 export async function createCustomer(userId: number, input: Record<string, unknown>) {
+  const { address, ...rest } = input;
   try {
-    const c = await prisma.customer.create({ data: nullify(input) as Prisma.CustomerCreateInput });
+    const c = await prisma.customer.create({
+      data: { ...nullify(rest), ...(address ? { addresses: { create: { ...cleanAddress(address as Record<string, unknown>), isDefault: true } } } : {}) } as Prisma.CustomerCreateInput,
+    });
     await audit('CUSTOMER_CREATED', 'Customer', c.id, userId);
     await linkCustomerByEmail(c.email);
     return c;

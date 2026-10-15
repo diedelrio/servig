@@ -4,6 +4,7 @@ import { api } from './api'
 import { QuoteTable, type QuoteItemView } from './QuoteDecision'
 import type { RepairFull } from './RepairDetail'
 import { fmtDateTime } from './status'
+import { Loading } from './Spinner'
 
 export type QuoteDocData = {
   number: string
@@ -63,6 +64,6 @@ export default function QuoteDocument() {
     }).catch(() => setEmpty(true))
   }, [id])
   if (empty) return <section><p>Esta reparación todavía no tiene presupuesto.</p><Link to={`/repairs/${id}`}>Volver</Link></section>
-  if (!data) return <p>Cargando…</p>
+  if (!data) return <Loading />
   return <QuoteDocumentView d={data} backTo={`/repairs/${id}`} />
 }

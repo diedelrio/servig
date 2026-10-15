@@ -2,10 +2,14 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, apiError } from './api'
 import { useAuth } from './auth'
 import type { RepairFull } from './RepairDetail'
+import { CatalogPicker } from './CatalogPicker'
+import { itemCode, itemName, type CatalogItem } from './catalogUtils'
 
 type Part = {
   id: number; code: string | null; description: string; supplier: string | null; quantity: number
   cost: string; price: string; status: string; orderedAt: string | null; receivedAt: string | null; notes: string | null; nextStatuses: string[]
+  /** Repuesto de la lista de precios: su estado lo mueven el stock y los pedidos a la marca. */
+  sparePartId: number | null; stockReserved: boolean; brandOrderLineId: number | null
 }
 type Data = { parts: Part[]; summary: { pending: number; notInstalled: number; totalCost: string; totalPrice: string } }
 
@@ -14,6 +18,12 @@ const LABEL: Record<string, string> = {
 }
 const ACTION: Record<string, string> = {
   SOLICITADO: 'Solicitar', PEDIDO_A_MARCA: 'Pedido a la marca', RECIBIDO: 'Recibido', INSTALADO: 'Instalado', CANCELADO: 'Cancelar',
+}
+/** Texto de ayuda del estado de un repuesto de la lista de precios. */
+const CATALOG_HINT: Record<string, string> = {
+  SOLICITADO: 'Falta en stock: se incluirá en el próximo pedido a la marca',
+  PEDIDO_A_MARCA: 'Incluido en un pedido a la marca',
+  RECIBIDO: 'Reservado en stock para esta reparación',
 }
 const BADGE: Record<string, string> = { INSTALADO: 'active', RECIBIDO: 'active', CANCELADO: 'disabled' }
 const eur = (n: string) => `${Number(n).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`
@@ -47,6 +57,8 @@ export function SparePartsPanel({ repair, onChange }: { repair: RepairFull; onCh
   const [form, setForm] = useState<'new' | number | null>(null)
   const [error, setError] = useState('')
   const [formError, setFormError] = useState('')
+  const [adding, setAdding] = useState<CatalogItem | null>(null)
+  const [picking, setPicking] = useState(false)
   const closed = repair.status === 'ENTREGADO' || repair.status === 'CANCELADO'
   const write = can('part:write') && !closed
 
@@ -67,9 +79,29 @@ export function SparePartsPanel({ repair, onChange }: { repair: RepairFull; onCh
     <>
       <div className="row between">
         <h2>Repuestos</h2>
-        {write && form === null && <button onClick={() => { setForm('new'); setFormError('') }}>Agregar repuesto</button>}
+        {write && form === null && !picking && !adding && (
+          <div className="row">
+            {can('pricelist:read') && <button onClick={() => { setPicking(true); setFormError('') }}>Agregar de la lista de precios</button>}
+            <button className="link" onClick={() => { setForm('new'); setFormError('') }}>Agregar repuesto manual</button>
+          </div>
+        )}
       </div>
       {warn && <p className="error">Hay {data.summary.notInstalled} repuesto(s) sin instalar ni cancelar. Revísalos antes de entregar.</p>}
+
+      {picking && <CatalogPicker kind="parts" onClose={() => setPicking(false)} onPick={(i) => { setPicking(false); setAdding(i) }} />}
+      {adding && (
+        <form className="panel grid2" onSubmit={(e) => {
+          e.preventDefault()
+          const q = Number(new FormData(e.currentTarget).get('quantity'))
+          run(() => api.post(`/repairs/${repair.id}/spare-parts`, { sparePartId: adding.id, quantity: q }), setFormError, () => setAdding(null))
+        }}>
+          <p><b>{itemCode(adding)} · {itemName(adding)}</b> · {adding.price ? eur(adding.price) : ''} · {adding.stock.available > 0 ? `${adding.stock.available} disponibles` : 'sin stock'}</p>
+          <label>Cantidad<input name="quantity" type="number" min="1" step="1" defaultValue="1" required autoFocus /></label>
+          <p><small className="muted">Se reserva lo que haya en stock; lo que falte queda solicitado y se pedirá a la marca.</small></p>
+          {formError && <p className="error">{formError}</p>}
+          <div className="row"><button>Agregar</button><button type="button" className="link" onClick={() => setAdding(null)}>Cancelar</button></div>
+        </form>
+      )}
 
       {form === 'new' && (
         <PartForm error={formError} onCancel={() => setForm(null)}
@@ -87,14 +119,14 @@ export function SparePartsPanel({ repair, onChange }: { repair: RepairFull; onCh
               </td></tr>
             ) : (
               <tr key={p.id} className={p.status === 'CANCELADO' ? 'struck' : undefined}>
-                <td>{p.code ?? '—'}</td><td>{p.description}</td><td>{p.supplier ?? '—'}</td><td>{p.quantity}</td>
+                <td>{p.code ?? '—'}</td><td>{p.description}{p.sparePartId && CATALOG_HINT[p.status] && <div><small className="muted">{CATALOG_HINT[p.status]}</small></div>}</td><td>{p.supplier ?? '—'}</td><td>{p.quantity}</td>
                 <td>{eur(p.cost)}</td><td>{eur(p.price)}</td><td>{p.orderedAt ?? '—'}</td><td>{p.receivedAt ?? '—'}</td>
                 <td><span className={`badge ${BADGE[p.status] ?? ''}`}>{LABEL[p.status]}</span></td>
                 <td className="actions">
                   {write && p.nextStatuses.map((to) => (
                     <button key={to} className="link" onClick={() => run(() => api.post(`/spare-parts/${p.id}/status`, { to }), setError)}>{ACTION[to]}</button>
                   ))}
-                  {write && p.nextStatuses.length > 0 && <button className="link" onClick={() => { setForm(p.id); setFormError('') }}>Editar</button>}
+                  {write && p.nextStatuses.length > 0 && !p.sparePartId && <button className="link" onClick={() => { setForm(p.id); setFormError('') }}>Editar</button>}
                 </td>
               </tr>
             ))}

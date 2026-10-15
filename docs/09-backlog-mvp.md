@@ -91,3 +91,26 @@ Stock real, WhatsApp/SMS, firma manuscrita, 2FA, UI de permisos, reportes.
 
 ## Pendiente
 Acción «Validar garantía» (pasar la garantía de declarada a validada, con la marca), pedido con garantía y factura desde el portal del cliente, varios impuestos con nombre.
+
+## EPIC 16 · Recogida y direcciones — MUST
+**HU-16.1** Pedir la recogida a domicilio desde la web pública (interruptor en el paso 1) (RN-41). **HU-16.2** Confirmar cómo llega la herramienta al pedir desde el portal. **HU-16.3** Varias direcciones por cliente (alta, ficha y perfil) (RN-42). **HU-16.4** Ver y filtrar las recogidas por hacer (personal).
+- Given recogida sin dirección completa, When envío el pedido, Then 400 y vuelve al paso 1.
+- Given un pedido con recogida, When el cliente edita su libreta, Then el pedido conserva la dirección acordada.
+- Given que no pido recogida, Then veo el servicio de transporte recomendado y la dirección del taller.
+
+Pendiente: zonas de recogida (limitar por código postal), franja horaria elegible, estado propio «Recogida programada» y aviso al cliente cuando se programa.
+
+## EPIC 17 · Perfil del cliente — MUST
+**HU-17.1** Completar y corregir mis datos de cuenta y contacto. **HU-17.2** Completar mis datos fiscales (razón social, NIF/CIF, domicilio fiscal). **HU-17.3** Ver y corregir mis herramientas y adjuntar su factura. **HU-17.4** Todo en un solo sitio, con enlaces directos a cada sección.
+- Given un NIF con la letra de control errónea, When lo guardo, Then se rechaza y se señala el campo.
+- Given una herramienta de otro cliente, When intento editarla o ver su factura, Then 404.
+- Given que quiero cambiar mi email, Then el perfil me indica que lo gestiona el taller.
+
+Pendiente: descargar mis datos (portabilidad), preferencias de avisos por correo, cambio de email con verificación, baja de la cuenta.
+
+**HU-18.1** Mantener la lista de precios de repuestos y productos e importarla desde Excel con copia de seguridad previa. **HU-18.2** Presupuestar con repuestos y productos de la lista, con su precio y stock. **HU-18.3** Controlar el stock (ingresos, salidas, inventario, mínimos, inactivar). **HU-18.4** Que al aprobar el cliente se reserve el stock y, si falta algo, se pida a la marca. **HU-18.5** Pedidos consolidados diarios por marca, con seguimiento y recepción.
+- Given una lista importada, When vuelvo a importar el mismo archivo, Then no hay cambios y se guarda igualmente una copia.
+- Given un repuesto sin stock en un presupuesto aprobado, When se aprueba, Then la reparación pasa a «pedido de repuestos» y el repuesto entra en el pedido del día a su marca.
+- Given un pedido recibido, When registro la recepción, Then el stock sube y las reparaciones que lo esperaban quedan listas para reparar.
+
+Pendiente: restaurar la lista desde una copia de seguridad (hoy la copia se conserva en base de datos pero no hay pantalla para restaurarla), precios por cliente o descuentos, coste real en los repuestos de las reparaciones, y reparto de un pedido entre varios proveedores de una marca.

@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { audit } from '../../lib/audit.js';
 import { sendEmail } from '../../lib/email.js';
 import { publicRequestConfirmMail, repairStatusLinkMail } from '../../lib/emailTemplates.js';
@@ -9,6 +10,9 @@ import { linkCustomerByEmail } from '../../lib/customerLink.js';
 import { resolveModel } from '../catalogs/service.js';
 import { nextNumber } from '../repairs/service.js';
 import { storeInvoiceFile } from '../customers/invoice.js';
+import { deliveryMail, snapshotOf, type AddressSnapshot, type DeliveryMethod } from '../../lib/delivery.js';
+import { cleanAddress } from '../customers/addresses.js';
+import type { AddressInput } from '../customers/schemas.js';
 import * as storage from '../../lib/storage.js';
 
 /**
@@ -30,6 +34,8 @@ export type RequestInput = {
   declaredFault: string; notes?: string
   /** Garantía declarada por el cliente; con ella llegan la fecha de compra (AAAA-MM-DD) y la factura ya decodificada. */
   inWarranty?: boolean; purchaseDate?: string; invoice?: { filename: string; buffer: Buffer }
+  /** Cómo llega la herramienta; con PICKUP viene la dirección de recogida. */
+  deliveryMethod?: DeliveryMethod; pickupAddress?: AddressInput
   /** Campo trampa: las personas no lo ven ni lo rellenan; un robot sí. */
   website?: string
 }
@@ -60,6 +66,8 @@ export async function createRequest(i: RequestInput, ip?: string) {
         email, name: i.name, phone: i.phone || null, modelId: tool.modelId, type: tool.type, brand: tool.brand, model: tool.model,
         serialNumber: i.serialNumber || null, declaredFault: i.declaredFault, notes: i.notes || null,
         inWarranty: warranty, purchaseDate: warranty ? new Date(i.purchaseDate + 'T00:00:00Z') : null,
+        deliveryMethod: i.deliveryMethod ?? 'SHOP',
+        ...(i.deliveryMethod === 'PICKUP' && i.pickupAddress ? { pickupAddress: cleanAddress(i.pickupAddress) as Prisma.InputJsonObject } : {}),
         invoiceFilename: invoice?.filename, invoiceKey: invoice?.storageKey, invoiceMime: invoice?.mime, invoiceSize: invoice?.size,
         tokenHash: hashToken(token), expiresAt: minutes(hours * 60), ip: ip?.slice(0, 64),
       },
@@ -77,7 +85,7 @@ export async function confirmRequest(token: string) {
   if (!r) throw new HttpError(404, 'Enlace no válido');
   if (r.confirmedAt && r.repairId) {
     const done = await prisma.repair.findUniqueOrThrow({ where: { id: r.repairId }, select: { number: true } });
-    return { number: done.number, already: true };
+    return { number: done.number, already: true, deliveryMethod: r.deliveryMethod };
   }
   if (r.expiresAt < new Date()) throw new HttpError(410, 'El enlace venció; envíe la solicitud de nuevo', 'LINK_EXPIRED');
 
@@ -86,9 +94,12 @@ export async function confirmRequest(token: string) {
     const claim = await tx.publicRequest.updateMany({ where: { id: r.id, confirmedAt: null }, data: { confirmedAt: new Date() } });
     if (claim.count === 0) return null;
     // Un email que ya tiene ficha usa esa ficha (sin tocar sus datos); si no, se crea con lo que escribió.
-    const customer =
-      (await tx.customer.findUnique({ where: { email: r.email } })) ??
-      (await tx.customer.create({ data: { name: r.name, email: r.email, phone: r.phone } }));
+    const existing = await tx.customer.findUnique({ where: { email: r.email } });
+    const customer = existing ?? (await tx.customer.create({ data: { name: r.name, email: r.email, phone: r.phone } }));
+    // Una ficha nueva se queda con la dirección de recogida como predeterminada; en una ficha que ya existía no se toca nada (el pedido conserva su copia).
+    if (!existing && r.deliveryMethod === 'PICKUP' && r.pickupAddress) {
+      await tx.customerAddress.create({ data: { ...snapshotOf(r.pickupAddress as unknown as AddressSnapshot), customerId: customer.id, isDefault: true } });
+    }
     const tool = await tx.tool.create({
       data: { customerId: customer.id, type: r.type, brand: r.brand, model: r.model, serialNumber: r.serialNumber, modelId: r.modelId, purchaseDate: r.purchaseDate },
     });
@@ -102,12 +113,13 @@ export async function confirmRequest(token: string) {
         visualState: 'Pendiente de registrar al recibir la herramienta', notes: r.notes,
         // Garantía solo declarada: el personal la valida con la marca; no cambia inWarranty ni exime del presupuesto (RN-02).
         status: 'SOLICITADA', inWarranty: false, warrantyClaimed: r.inWarranty, requiresQuote: true, receivedById: null,
+        deliveryMethod: r.deliveryMethod, ...(r.pickupAddress ? { pickupAddress: r.pickupAddress as Prisma.InputJsonObject } : {}),
       },
     });
     await tx.repairStatusHistory.create({
       data: {
         repairId: rep.id, fromStatus: null, toStatus: 'SOLICITADA', userId: null, origin: 'SYSTEM',
-        comment: r.inWarranty ? 'Solicitud desde la web pública · garantía declarada por el cliente (pendiente de validar)' : 'Solicitud desde la web pública',
+        comment: ['Solicitud desde la web pública', r.deliveryMethod === 'PICKUP' ? 'recogida a domicilio' : r.deliveryMethod === 'TRANSPORT' ? 'la envía por transporte' : null, r.inWarranty ? 'garantía declarada por el cliente (pendiente de validar)' : null].filter(Boolean).join(' · '),
       },
     });
     await tx.publicRequest.update({ where: { id: r.id }, data: { repairId: rep.id } });
@@ -116,9 +128,9 @@ export async function confirmRequest(token: string) {
   if (!repair) return confirmRequest(token); // la otra petición ya la creó: devuelve su resultado
 
   await linkCustomerByEmail(r.email); // si ya tenía cuenta del portal, la ve ahí
-  await audit('REPAIR_REQUESTED', 'Repair', repair.rep.id, null, { number: repair.rep.number, via: 'web', customerId: repair.customer.id, ...(r.inWarranty ? { warrantyClaimed: true, invoice: !!r.invoiceKey } : {}) }, r.ip ?? undefined);
-  await sendStatusLink(repair.rep.id, repair.rep.number, repair.customer.name, r.email, { welcome: true, tool: `${r.brand} ${r.model}`, fault: r.declaredFault });
-  return { number: repair.rep.number, already: false };
+  await audit('REPAIR_REQUESTED', 'Repair', repair.rep.id, null, { number: repair.rep.number, via: 'web', customerId: repair.customer.id, delivery: r.deliveryMethod, ...(r.inWarranty ? { warrantyClaimed: true, invoice: !!r.invoiceKey } : {}) }, r.ip ?? undefined);
+  await sendStatusLink(repair.rep.id, repair.rep.number, repair.customer.name, r.email, { welcome: true, tool: `${r.brand} ${r.model}`, fault: r.declaredFault, delivery: await deliveryMail(r.deliveryMethod, r.pickupAddress) });
+  return { number: repair.rep.number, already: false, deliveryMethod: r.deliveryMethod };
 }
 
 /** Borra las solicitudes que nadie confirmó (y la factura que subieron). Las confirmadas no se tocan: su factura ya es de la herramienta. */
@@ -134,7 +146,7 @@ export async function purgeExpiredRequests() {
 /** Crea un enlace temporal de consulta (solo lectura) y lo envía al email de la ficha. */
 async function sendStatusLink(
   repairId: number, number: string, name: string, to: string,
-  opts: { welcome?: boolean; tool?: string; fault?: string } = {},
+  opts: { welcome?: boolean; tool?: string; fault?: string; delivery?: Awaited<ReturnType<typeof deliveryMail>> } = {},
 ) {
   const token = newToken();
   const hours = await getNumber('link.statusViewHours');
@@ -180,6 +192,8 @@ export async function statusByToken(token: string) {
     number: r.number, status: r.status, receivedAt: r.receivedAt,
     tool: { type: r.tool.type, brand: r.tool.brand, model: r.tool.model },
     declaredFault: r.declaredFault,
+    // Solo el método (no la dirección): la consulta sin cuenta no muestra datos personales (RN-37).
+    deliveryMethod: r.deliveryMethod,
     timeline: r.history.map((h) => ({ status: h.toStatus, at: h.createdAt })),
     // Decidir el presupuesto exige usuario (RN-35): aquí solo se avisa de que hay uno esperando.
     quoteWaiting: r.status === 'PRESUPUESTO_PENDIENTE_APROBACION' && cur?.status === 'ENVIADO',

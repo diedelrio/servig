@@ -45,12 +45,16 @@ export async function dashboard(scope: Scope = {}, thresholds?: Record<string, n
   return {
     counts: {
       requested: by('SOLICITADA'),
+      // Pedidos con recogida a domicilio que aún no se han recogido (el taller debe ir a buscar la herramienta).
+      pickups: await prisma.repair.count({ where: { ...scope, status: 'SOLICITADA', deliveryMethod: 'PICKUP' } }),
       received: by('RECIBIDO'),
       inReview: by('EN_REVISION'),
       pendingQuote: open.filter((r) => r.status === 'EN_REVISION' && r.requiresQuote).length,
       awaitingApproval: by('PRESUPUESTO_PENDIENTE_APROBACION'),
       approved: by('PRESUPUESTO_APROBADO'),
       awaitingParts: by('PEDIDO_REPUESTOS_MARCA'),
+      // Esperaban repuestos y ya llegaron todos (RN-45): se pueden poner a reparar. Es un subconjunto de «esperando repuestos».
+      partsReady: await prisma.repair.count({ where: { ...scope, status: 'PEDIDO_REPUESTOS_MARCA', spareParts: { none: { status: { in: ['NECESARIO', 'SOLICITADO', 'PEDIDO_A_MARCA'] } } } } }),
       inRepair: by('EN_REPARACION'),
       readyForPickup: by('LISTO_PARA_RETIRAR'),
       overdue: overdue.length,

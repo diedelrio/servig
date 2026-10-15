@@ -2,10 +2,12 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, apiError, type ApiError } from './api'
 import { useAuth } from './auth'
+import { AddressFields } from './AddressFields'
+import { addressPayload, EMPTY_ADDRESS, type AddressDraft } from './address'
 
 type Row = { id: number; name: string; taxId: string | null; email: string | null; phone: string | null; toolCount: number }
 
-type CustomerValues = { name?: string; taxId?: string | null; email?: string | null; phone?: string | null; address?: string | null; notes?: string | null }
+type CustomerValues = { name?: string; taxId?: string | null; email?: string | null; phone?: string | null; notes?: string | null }
 
 export function CustomerFields({ c, error }: { c?: CustomerValues; error?: ApiError | null }) {
   const f = error?.fields ?? {}
@@ -21,7 +23,6 @@ export function CustomerFields({ c, error }: { c?: CustomerValues; error?: ApiEr
       {field('taxId', 'DNI / NIF / CIF')}
       {field('email', 'Email', 'email')}
       {field('phone', 'Teléfono', 'tel')}
-      {field('address', 'Dirección')}
       <label>Observaciones<textarea name="notes" rows={2} defaultValue={c?.notes ?? ''} /></label>
     </>
   )
@@ -33,6 +34,9 @@ export default function CustomersPage() {
   const [rows, setRows] = useState<Row[]>([])
   const [search, setSearch] = useState('')
   const [showForm, setShowForm] = useState(false)
+  // Dirección opcional al dar de alta (RN-42): se puede completar más tarde en la ficha, y puede tener varias.
+  const [withAddr, setWithAddr] = useState(false)
+  const [addr, setAddr] = useState<AddressDraft>(EMPTY_ADDRESS)
   const [error, setError] = useState<ApiError | null>(null)
 
   useEffect(() => {
@@ -48,7 +52,7 @@ export default function CustomersPage() {
     e.preventDefault()
     setError(null)
     try {
-      const r = await api.post('/customers', Object.fromEntries(new FormData(e.currentTarget)))
+      const r = await api.post('/customers', { ...Object.fromEntries(new FormData(e.currentTarget)), ...(withAddr ? { address: addressPayload(addr) } : {}) })
       nav(`/customers/${r.data.id}`)
     } catch (err) {
       setError(apiError(err))
@@ -65,6 +69,8 @@ export default function CustomersPage() {
       {showForm && (
         <form className="panel grid2" onSubmit={create}>
           <CustomerFields error={error} />
+          <label className="check"><input type="checkbox" checked={withAddr} onChange={(e) => setWithAddr(e.target.checked)} /> Indicar la dirección ahora (se puede completar después y agregar más)</label>
+          {withAddr && <AddressFields value={addr} onChange={setAddr} errors={Object.fromEntries(Object.entries(error?.fields ?? {}).filter(([k]) => k.startsWith('address.')).map(([k, m]) => [k.slice('address.'.length), m]))} />}
           {error && !Object.keys(error.fields).length && <p className="error">{error.message}</p>}
           {error?.code?.startsWith('DUPLICATE') && <p className="error">{error.message}</p>}
           <button>Crear cliente</button>

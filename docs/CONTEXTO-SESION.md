@@ -19,15 +19,18 @@ Aprobar o rechazar un presupuesto **exige usuario de la app** (RN-35); el enlace
 - Catálogos administrables: `Brand`, `ToolType`, `ToolModel` (modelo = marca + tipo). La herramienta guarda además copia en texto (`type/brand/model`) y `modelId` opcional.
 - Módulos backend: `auth, users, customers, repairs, quotes, spareparts, portal, public, catalogs, config, dashboard, admin`.
 
-## 3. Qué hay construido (todo con tests: 296 pasando, 17 archivos)
+## 3. Qué hay construido (todo con tests: 382 pasando, 24 archivos)
 Fases 0–12 del `mvp.md` más lo posterior:
 - Portal del **taller** (ADMIN/RECEPCION/TECNICO): inicio con contadores, reparaciones, clientes/herramientas, presupuestos con versiones, repuestos, adjuntos, resguardo imprimible, usuarios, registro de correos, auditoría, búsqueda global.
 - **Configuración** (solo ADMIN): menú propio con *Catálogos*, *Parámetros* y *Sistema*, en grilla con ver / editar / restablecer.
 - Portal del **cliente**: inicio con 5 tarjetas (abiertas, presupuestos por aprobar, aprobados, en reparación, para retirar) que llevan a la grilla filtrada; "Pedir una reparación" (estado `SOLICITADA`); cancelar solicitud; aprobar/rechazar presupuesto; perfil.
 - **Web pública sin cuenta**: `/solicitar` (pide la reparación; nada se crea hasta confirmar desde el correo), `/solicitud/confirmar`, `/consulta` (nº de resguardo + email → enlace temporal de solo lectura).
+- **Perfil del cliente** (RN-43, `frontend/src/ClientProfile.tsx`, `MyTools.tsx`): pestañas Mis datos / Datos fiscales (NIF validado, domicilio fiscal) / Direcciones / Herramientas / Seguridad.
+- **Recogida a domicilio y direcciones** (RN-41/42): el pedido (web o portal) elige PICKUP / TRANSPORT / SHOP; con recogida se guarda una copia de la dirección; el cliente tiene varias direcciones (ficha, perfil del portal, alta); parámetro «Servicio de transporte recomendado»; contador «Recogidas a domicilio por hacer». **Spinner circular global** (`src/activity.ts`, `Spinner.tsx`): panel bloqueante al guardar/enviar y círculo discreto al cargar, solo si tarda; las consultas de fondo llevan `{ silent: true }` (ver `docs/LAYOUT-PORTALES.md` §1). Al escribir el código postal se autocompletan provincia (exacta por el prefijo) y localidad (listado GeoNames empaquetado en `backend/src/data`, CC BY 4.0; Correos no ofrece API gratuita).
+- **Lista de precios, stock y pedidos a marcas** (RN-44/45/46; backend `src/modules/{pricelist,stock,brandorders}`, frontend `PriceListPage.tsx`, `StockPage.tsx`, `BrandOrdersPage.tsx`, `CatalogPicker.tsx`; menú Administración): importación Excel/CSV con formato por lista (repuestos: precio = «PVP 2026»), copia de seguridad en tabla antes de importar, stock con reservas bloqueadas por fila (`stock/core.ts`), el presupuesto elige repuestos/productos de la lista (precio del servidor), al aprobar se reserva (`stock/allocation.ts`) y si falta algo la reparación pasa sola a «pedido de repuestos» (origen SYSTEM), pedidos consolidados por marca con trabajo diario (`JobRun`, parámetros `orders.*`). Los repuestos de la lista de una reparación los mueve el sistema (a mano solo se instalan o cancelan). Demo: `seed:demo` crea 12 repuestos, 5 productos, stock y dos pedidos (`PM-DEMO-*`). Pendiente: restaurar la lista desde una copia (hoy solo se guarda).
 - **Garantía y factura de compra** (RN-40): el pedido web pide en el paso 2 «en garantía» + fecha de compra + factura; la factura es de la herramienta y se ve en la herramienta, la ficha del cliente, el detalle de la reparación, la recepción y el portal.
 - **Nº de resguardo del sistema contable** (`Repair.accountingReceipt`): lo carga a mano ADMIN/RECEPCION (permiso `repair:accounting`); se busca y se audita; vale también en la consulta anónima.
-- Interfaz de estilo «Apple» (fondo gris claro, cabeceras de vidrio translúcido, botones en píldora, tipografía del sistema con Inter de respaldo; acento naranja `#ff6600` de la marca, tokens en `frontend/src/index.css`, ver `docs/LAYOUT-PORTALES.md` §1; **modo oscuro** automático + selector Auto/Claro/Oscuro en el menú de usuario; el iframe va en claro salvo `?theme=dark|auto`) y logo "SG" (`frontend/public/logo.png`, `favicon.png`).
+- Interfaz de estilo «Apple» (fondo gris claro, cabeceras de vidrio translúcido, botones en píldora, tipografía del sistema con Inter de respaldo; acento azul acero `#1d4e89` y botones rectangulares de 10 px con texto en negrita (tokens `--primary*` en `frontend/src/index.css`), ver `docs/LAYOUT-PORTALES.md` §1; **modo oscuro** automático + selector Auto/Claro/Oscuro en el menú de usuario; el iframe va en claro salvo `?theme=dark|auto`) y logo "SG" azul acero (`frontend/public/logo.svg|png`, `favicon.svg|png`, `logo-horizontal.svg|png`; ver LAYOUT-PORTALES §1).
 - Endurecimiento de producción: validación de variables (`productionProblems()`), `TRUST_PROXY` obligatorio, CSP, auditoría con IP, correos sin cuerpo guardado para los que llevan enlace.
 
 ## 4. Cómo levantarlo (desarrollo)
@@ -69,7 +72,7 @@ cd frontend && npm install && npm run dev                              # http://
 - Idioma: español. Commits con el trailer `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
 - Hacer commit/push solo cuando el usuario lo pide (el remoto es `origin` = https://github.com/diedelrio/servig).
 - Verificar los cambios de interfaz en Chrome real (playwright-core) y mantener `npm test`, `typecheck`, `build` y `oxlint` en verde antes de dar algo por hecho.
-- Al cambiar reglas de negocio o la API, actualizar `docs/03-reglas-negocio.md` (numeradas RN-xx; la última es RN-40) y `docs/08-api.md`.
+- Al cambiar reglas de negocio o la API, actualizar `docs/03-reglas-negocio.md` (numeradas RN-xx; la última es RN-43) y `docs/08-api.md`.
 - Estilo de respuesta: breve, sin rodeos; informar con fidelidad lo que falló o no se pudo comprobar.
 
 ## 9. Mapa rápido de archivos clave

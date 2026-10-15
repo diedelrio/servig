@@ -183,7 +183,7 @@ describe('API del dashboard', () => {
       for (let i = 0; i < 3 && res.status === 500; i++) res = await api('/api/dashboard', { auth: who.token });
       expect(res.status).toBe(200);
       expect(Object.keys(res.json.counts).sort()).toEqual([
-        'approved', 'awaitingApproval', 'awaitingParts', 'inRepair', 'inReview', 'overdue', 'pendingQuote', 'readyForPickup', 'received', 'rejected', 'repaired', 'requested',
+        'approved', 'awaitingApproval', 'awaitingParts', 'inRepair', 'inReview', 'overdue', 'partsReady', 'pendingQuote', 'pickups', 'readyForPickup', 'received', 'rejected', 'repaired', 'requested',
       ]);
       expect(res.json.thresholds.EN_REPARACION).toBeGreaterThan(0);
     }
@@ -246,12 +246,13 @@ describe('búsqueda global', () => {
 
   it('limita los resultados y no devuelve datos sensibles ni observaciones', async () => {
     const tag = `lim${Date.now()}`;
-    for (let i = 0; i < 11; i++) await api('/api/customers', { method: 'POST', auth: rec.token, body: { name: `Cliente ${tag} ${i}`, notes: 'NOTA-PRIVADA', address: 'DIRECCION-PRIVADA' } });
+    for (let i = 0; i < 11; i++) await api('/api/customers', { method: 'POST', auth: rec.token, body: { name: `Cliente ${tag} ${i}`, notes: 'NOTA-PRIVADA', address: { line1: 'DIRECCION-PRIVADA', postalCode: '46003', city: 'Valencia' } } });
     const res = await api(`/api/search?q=${tag}`, { auth: rec.token });
     expect(res.json.customers).toHaveLength(8);
     const raw = JSON.stringify(res.json);
     expect(raw).not.toContain('NOTA-PRIVADA');
     expect(raw).not.toContain('DIRECCION-PRIVADA');
+    await prisma.customerAddress.deleteMany({ where: { customer: { name: { contains: tag } } } });
     await prisma.customer.deleteMany({ where: { name: { contains: tag } } });
   });
 

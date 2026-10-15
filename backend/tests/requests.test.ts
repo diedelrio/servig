@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Server } from 'node:http';
 
-const sent: { to: string; type: string; subject: string }[] = [];
+const sent: { to: string; type: string; subject: string; html: string }[] = [];
 vi.mock('../src/lib/email.js', async (orig) => ({
   ...(await orig<typeof import('../src/lib/email.js')>()),
   sendEmail: vi.fn(async (m) => {
@@ -183,5 +183,98 @@ describe('el taller recibe la solicitud', () => {
     }
     expect((await portal(`/repairs/${id}/quote/decision`, a.account, { method: 'POST', body: { decision: 'APPROVE' } })).status).toBeGreaterThanOrEqual(400);
     expect(await statusOf(id)).toBe('SOLICITADA');
+  });
+});
+
+describe('cómo llega la herramienta: recogida, transporte o taller (RN-41)', () => {
+  const ADDR = { line1: 'C/ Colón 12', line2: '3.º B', postalCode: '46004', city: 'Valencia', province: 'Valencia', notes: 'Avisar al portero' };
+  const mailTo = (to: string) => sent.filter((m) => m.to === to && m.type === 'REPAIR_REQUESTED').at(-1)?.html ?? '';
+
+  async function withTool(name = 'Ana') {
+    const a = await client(name);
+    const t = await portal('/tools', a.account, { method: 'POST', body: { type: 'Taladro', brand: 'Bosch', model: 'GSB' } });
+    const ask = (extra: object = {}) => portal('/repairs', a.account, { method: 'POST', body: { toolId: t.json.id, declaredFault: 'No enciende', ...extra } });
+    return { ...a, toolId: t.json.id as number, ask };
+  }
+
+  it('si no dice nada, la herramienta va al taller y el correo dice dónde traerla', async () => {
+    const a = await withTool();
+    const r = await a.ask();
+    expect(r.status).toBe(201);
+    expect(r.json.deliveryMethod).toBe('SHOP');
+    expect(await prisma.repair.findUniqueOrThrow({ where: { id: r.json.id } })).toMatchObject({ deliveryMethod: 'SHOP', pickupAddress: null });
+    expect(mailTo(a.account.email)).toContain('Traiga la herramienta al taller');
+    const shop = (await portal('/shop', a.account)).json;
+    expect(shop).toHaveProperty('transportInfo');
+    expect(shop).toHaveProperty('address');
+  });
+
+  it('recogida con una dirección guardada: el pedido guarda una COPIA; cambiar o borrar la libreta no la altera', async () => {
+    const a = await withTool();
+    const saved = await portal('/addresses', a.account, { method: 'POST', body: ADDR });
+    expect(saved.status).toBe(201);
+    const r = await a.ask({ deliveryMethod: 'PICKUP', addressId: saved.json.id });
+    expect(r.status).toBe(201);
+    expect(r.json.deliveryMethod).toBe('PICKUP');
+
+    const row = await prisma.repair.findUniqueOrThrow({ where: { id: r.json.id }, include: { history: true } });
+    expect(row.deliveryMethod).toBe('PICKUP');
+    expect(row.pickupAddress).toMatchObject({ line1: 'C/ Colón 12', line2: '3.º B', postalCode: '46004', city: 'Valencia', notes: 'Avisar al portero' });
+    expect(row.history[0].comment).toContain('recogida a domicilio');
+    expect(mailTo(a.account.email)).toContain('Recogida a domicilio');
+    expect(mailTo(a.account.email)).toContain('C/ Colón 12');
+
+    await portal(`/addresses/${saved.json.id}`, a.account, { method: 'PATCH', body: { line1: 'C/ Otra 99' } });
+    await portal(`/addresses/${saved.json.id}`, a.account, { method: 'DELETE' });
+    const after = await prisma.repair.findUniqueOrThrow({ where: { id: r.json.id } });
+    expect(after.pickupAddress).toMatchObject({ line1: 'C/ Colón 12' }); // el pedido conserva lo que se acordó
+    const detail = (await portal(`/repairs/${r.json.id}`, a.account)).json;
+    expect(detail.delivery).toEqual({ method: 'PICKUP', addressText: 'C/ Colón 12, 3.º B, 46004 Valencia' });
+  });
+
+  it('recogida en una dirección nueva: se usa y queda en su libreta (predeterminada si es la primera)', async () => {
+    const a = await withTool();
+    const r = await a.ask({ deliveryMethod: 'PICKUP', address: ADDR });
+    expect(r.status).toBe(201);
+    const book = (await portal('/addresses', a.account)).json;
+    expect(book).toHaveLength(1);
+    expect(book[0]).toMatchObject({ line1: 'C/ Colón 12', isDefault: true });
+    expect((await prisma.repair.findUniqueOrThrow({ where: { id: r.json.id } })).pickupAddress).toMatchObject({ city: 'Valencia' });
+  });
+
+  it('la recogida exige una dirección; la de otro cliente responde 404; un método inventado, 400', async () => {
+    const a = await withTool('Ana');
+    const b = await withTool('Beto');
+    const theirs = (await portal('/addresses', b.account, { method: 'POST', body: ADDR })).json;
+    expect((await a.ask({ deliveryMethod: 'PICKUP' })).status).toBe(400);
+    expect((await a.ask({ deliveryMethod: 'PICKUP', address: { line1: 'Calle sin código' } })).status).toBe(400);
+    expect((await a.ask({ deliveryMethod: 'PICKUP', addressId: theirs.id })).status).toBe(404);
+    expect((await a.ask({ deliveryMethod: 'DRON' })).status).toBe(400);
+    expect(await prisma.repair.count({ where: { customerId: a.customerId } })).toBe(0); // ninguno de los intentos creó nada
+  });
+
+  it('con transporte no hace falta dirección y el correo explica el servicio de transporte', async () => {
+    const a = await withTool();
+    const r = await a.ask({ deliveryMethod: 'TRANSPORT', address: ADDR }); // una dirección que sobre se ignora
+    expect(r.status).toBe(201);
+    expect(await prisma.repair.findUniqueOrThrow({ where: { id: r.json.id } })).toMatchObject({ deliveryMethod: 'TRANSPORT', pickupAddress: null });
+    expect(await prisma.customerAddress.count({ where: { customerId: a.customerId } })).toBe(0);
+    const shop = (await portal('/shop', a.account)).json as { transportInfo: string };
+    expect(mailTo(a.account.email)).toContain('servicio de transporte');
+    expect(mailTo(a.account.email)).toContain(shop.transportInfo);
+  });
+
+  it('su libreta es solo suya: lista, edita y borra las propias; las ajenas responden 404; el personal no usa estas rutas', async () => {
+    const a = await client('Ana');
+    const b = await client('Beto');
+    const mine = (await portal('/addresses', a.account, { method: 'POST', body: ADDR })).json;
+    const theirs = (await portal('/addresses', b.account, { method: 'POST', body: ADDR })).json;
+    expect((await portal('/addresses', a.account)).json).toHaveLength(1);
+    expect((await portal(`/addresses/${mine.id}`, a.account, { method: 'PATCH', body: { city: 'Gandía' } })).json.city).toBe('Gandía');
+    expect((await portal(`/addresses/${theirs.id}`, a.account, { method: 'PATCH', body: { city: 'Cullera' } })).status).toBe(404);
+    expect((await portal(`/addresses/${theirs.id}`, a.account, { method: 'DELETE' })).status).toBe(404);
+    expect((await portal('/addresses', { token: rec.token })).status).toBe(403);
+    expect((await portal(`/addresses/${mine.id}`, a.account, { method: 'DELETE' })).status).toBe(204);
+    expect((await portal('/addresses', a.account)).json).toHaveLength(0);
   });
 });

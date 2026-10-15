@@ -47,7 +47,7 @@ type Staff = Awaited<ReturnType<typeof userWith>>;
 let rec: Staff, tec: Staff, adm: Staff, cli: Staff;
 
 const LABOR = { type: 'LABOR', description: 'Mano de obra', quantity: 1.5, unitPrice: 40, taxRate: 21 };
-const PART = { type: 'PART', description: 'Escobillas', quantity: 2, unitPrice: 12.35, taxRate: 21 };
+const PART = { type: 'OTHER', description: 'Escobillas', quantity: 2, unitPrice: 12.35, taxRate: 21 };
 
 /** Reparación en EN_REVISION lista para presupuestar. */
 async function inReview(over: object = {}) {

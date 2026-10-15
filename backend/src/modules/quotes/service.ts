@@ -9,14 +9,16 @@ import { quoteAvailableMail } from '../../lib/emailTemplates.js';
 import { transitionRepair } from '../repairs/workflow.js';
 import { approvalUrl, issueLink } from './approval.js';
 
-type ItemInput = { type: 'LABOR' | 'PART' | 'OTHER'; description: string; quantity: number; unitPrice: number; taxRate?: number };
-type ResolvedItem = ItemInput & { taxRate: number };
+type ItemInput = { type: 'LABOR' | 'PART' | 'PRODUCT' | 'OTHER'; description?: string; quantity: number; unitPrice?: number; taxRate?: number; sparePartId?: number; productId?: number };
+type ResolvedItem = { type: ItemInput['type']; description: string; quantity: number; unitPrice: number; taxRate: number; sparePartId?: number; productId?: number };
 
 const versionInclude = { items: { orderBy: { position: 'asc' } }, approval: true } as const satisfies Prisma.QuoteVersionInclude;
 type VersionRow = Prisma.QuoteVersionGetPayload<{ include: typeof versionInclude }>;
 
 const money = (d: Prisma.Decimal) => d.toFixed(2);
-const versionView = (v: VersionRow) => ({
+/** Para cada línea del catálogo: existencias libres ahora y precio vigente de la lista (el de la línea puede ser anterior). */
+type LineInfo = { available: number; shortage: number; currentPrice: string | null; active: boolean };
+const versionView = (v: VersionRow, info?: Map<number, LineInfo>) => ({
   id: v.id, version: v.version, status: v.status, notes: v.notes, sentAt: v.sentAt, validUntil: v.validUntil, createdAt: v.createdAt,
   subtotal: money(v.subtotal), taxTotal: money(v.taxTotal), total: money(v.total),
   approval: v.approval
@@ -25,6 +27,7 @@ const versionView = (v: VersionRow) => ({
   items: v.items.map((i) => ({
     id: i.id, type: i.type, description: i.description, quantity: i.quantity.toFixed(2), unitPrice: money(i.unitPrice),
     taxRate: i.taxRate.toFixed(2), lineNet: money(i.lineNet), lineTax: money(i.lineTax),
+    sparePartId: i.sparePartId, productId: i.productId, stock: info?.get(i.id) ?? null,
   })),
 });
 
@@ -51,13 +54,75 @@ function currentOf<T extends { version: number }>(q: { currentVersion: number; v
   return q.versions.find((v) => v.version === q.currentVersion)!;
 }
 
+/** Existencias y precio vigente de las líneas del catálogo de una versión que aún no está resuelta (borrador o enviada). */
+async function catalogInfo(v: VersionRow): Promise<Map<number, LineInfo> | undefined> {
+  if (v.status !== 'BORRADOR' && v.status !== 'ENVIADO') return undefined;
+  const lines = v.items.filter((i) => i.sparePartId || i.productId);
+  if (!lines.length) return undefined;
+  const [parts, products] = await Promise.all([
+    prisma.sparePart.findMany({ where: { id: { in: lines.map((l) => l.sparePartId).filter((x): x is number => !!x) } }, include: { stock: true } }),
+    prisma.product.findMany({ where: { id: { in: lines.map((l) => l.productId).filter((x): x is number => !!x) } }, include: { stock: true } }),
+  ]);
+  const byPart = new Map(parts.map((p) => [p.id, p])), byProduct = new Map(products.map((p) => [p.id, p]));
+  const out = new Map<number, LineInfo>();
+  const asked = new Map<string, number>(); // varias líneas del mismo ítem compiten por las mismas unidades
+  for (const l of lines) {
+    const src = l.sparePartId ? byPart.get(l.sparePartId) : byProduct.get(l.productId!);
+    if (!src) continue;
+    const key = l.sparePartId ? `p${l.sparePartId}` : `q${l.productId}`;
+    const before = asked.get(key) ?? 0;
+    const qty = Math.round(Number(l.quantity));
+    const free = Math.max((src.stock?.onHand ?? 0) - (src.stock?.reserved ?? 0) - before, 0);
+    asked.set(key, before + qty);
+    out.set(l.id, { available: free, shortage: Math.max(qty - free, 0), currentPrice: src.price ? money(src.price) : null, active: src.active });
+  }
+  return out;
+}
+
 export async function getQuote(repairId: number) {
   await loadRepair(repairId);
   await expireDueQuotes();
   const q = await loadQuote(repairId);
   if (!q) return { quote: null, ...(await config()) };
   const cur = currentOf(q);
-  return { quote: { id: q.id, repairId, currentVersion: q.currentVersion, status: cur.status, versions: q.versions.map(versionView) }, ...(await config()) };
+  const info = await catalogInfo(cur);
+  return { quote: { id: q.id, repairId, currentVersion: q.currentVersion, status: cur.status, versions: q.versions.map((v) => versionView(v, v === cur ? info : undefined)) }, ...(await config()) };
+}
+
+/**
+ * Completa las líneas del catálogo con los datos vigentes de la lista de precios (RN-44): descripción y precio salen de ahí,
+ * nunca del navegador. Si el PVP de la lista ya incluye IVA (parámetro pricing.pvpIncludesTax) se descuenta de la línea para que
+ * el cliente pague exactamente el PVP. Los productos exigen existencias libres; los repuestos no (lo que falte se pedirá a la marca).
+ */
+async function resolveItems(items: ItemInput[], defaultTax: number): Promise<ResolvedItem[]> {
+  const partIds = [...new Set(items.map((i) => i.sparePartId).filter((x): x is number => !!x))];
+  const productIds = [...new Set(items.map((i) => i.productId).filter((x): x is number => !!x))];
+  const [parts, products, includesTax] = await Promise.all([
+    prisma.sparePart.findMany({ where: { id: { in: partIds } }, include: { stock: true } }),
+    prisma.product.findMany({ where: { id: { in: productIds } }, include: { stock: true } }),
+    getNumber('pricing.pvpIncludesTax'),
+  ]);
+  const byPart = new Map(parts.map((p) => [p.id, p])), byProduct = new Map(products.map((p) => [p.id, p]));
+  const askedProduct = new Map<number, number>();
+  return items.map((i) => {
+    const taxRate = i.taxRate ?? defaultTax;
+    if (i.type !== 'PART' && i.type !== 'PRODUCT') return { type: i.type, quantity: i.quantity, description: i.description!, unitPrice: i.unitPrice!, taxRate };
+    const src = i.type === 'PART' ? byPart.get(i.sparePartId!) : byProduct.get(i.productId!);
+    const what = i.type === 'PART' ? 'repuesto' : 'producto';
+    if (!src) throw new HttpError(400, `El ${what} elegido no existe en la lista de precios`, 'CATALOG_ITEM_NOT_FOUND');
+    const code = 'material' in src ? src.material : src.code;
+    if (!src.active) throw new HttpError(409, `El ${what} ${code} está inactivo: no se puede presupuestar`, 'CATALOG_ITEM_INACTIVE');
+    if (!src.price) throw new HttpError(409, `El ${what} ${code} no tiene precio en la lista`, 'CATALOG_ITEM_NO_PRICE');
+    if (i.type === 'PRODUCT') {
+      const free = (src.stock?.onHand ?? 0) - (src.stock?.reserved ?? 0);
+      const total = (askedProduct.get(src.id) ?? 0) + i.quantity;
+      askedProduct.set(src.id, total);
+      if (total > free) throw new HttpError(409, `No hay existencias suficientes de ${code} (disponibles: ${Math.max(free, 0)}, pedidas: ${total})`, 'INSUFFICIENT_STOCK');
+    }
+    const net = includesTax ? src.price.div(new Prisma.Decimal(100).add(taxRate).div(100)).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP) : src.price;
+    const name = 'nameEs' in src ? src.nameEs : src.name;
+    return { type: i.type, quantity: i.quantity, taxRate, unitPrice: net.toNumber(), description: `${code} · ${name}`.slice(0, 300), sparePartId: i.type === 'PART' ? src.id : undefined, productId: i.type === 'PRODUCT' ? src.id : undefined };
+  });
 }
 
 const requireReview = (status: string) => {
@@ -76,6 +141,7 @@ const itemRows = (items: ResolvedItem[]) => {
     totals: { subtotal: t.subtotal, taxTotal: t.taxTotal, total: t.total },
     rows: items.map((i, idx) => ({
       position: idx, type: i.type, description: i.description, quantity: i.quantity, unitPrice: i.unitPrice, taxRate: i.taxRate,
+      sparePartId: i.sparePartId ?? null, productId: i.productId ?? null,
       lineNet: t.lines[idx].lineNet, lineTax: t.lines[idx].lineTax,
     })),
   };
@@ -86,7 +152,7 @@ export async function saveDraft(userId: number, repairId: number, input: { items
   const repair = await loadRepair(repairId);
   requireReview(repair.status);
   const defaultTax = await getNumber('quote.defaultTaxRate');
-  const { totals, rows } = itemRows(input.items.map((i) => ({ ...i, taxRate: i.taxRate ?? defaultTax })));
+  const { totals, rows } = itemRows(await resolveItems(input.items, defaultTax));
   const notes = input.notes || null;
 
   const created = await prisma.$transaction(async (tx) => {
@@ -130,7 +196,8 @@ export async function newVersion(userId: number, repairId: number) {
       data: {
         quoteId: quote.id, version: next, createdById: userId, notes: cur.notes,
         subtotal: cur.subtotal, taxTotal: cur.taxTotal, total: cur.total,
-        items: { create: cur.items.map(({ id: _id, versionId: _v, ...rest }) => rest) },
+        // Las líneas se copian sin reservas ni consumos: eso pertenece a la versión que se aprobó.
+        items: { create: cur.items.map(({ id: _id, versionId: _v, ...rest }) => ({ ...rest, reservedQty: 0, consumedAt: null })) },
       },
     });
     await tx.quote.update({ where: { id: quote.id }, data: { currentVersion: next } });

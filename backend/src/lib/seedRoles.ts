@@ -4,10 +4,14 @@ export const ROLES = ['ADMIN', 'RECEPCION', 'TECNICO', 'CLIENTE'] as const;
 
 // Permisos por rol. Cada fase agrega los suyos aquí; ADMIN recibe todos automáticamente.
 const CUSTOMER_TOOL = ['customer:read', 'customer:create', 'customer:update', 'tool:read', 'tool:create', 'tool:update'];
+// Lista de precios (RN-44), stock (RN-45) y pedidos a marcas (RN-46). Importar y editar la lista es del ADMIN; recepción mueve stock y gestiona pedidos; el técnico consulta.
+const PRICELIST_ADMIN = ['pricelist:read', 'pricelist:write', 'pricelist:import'];
+const STOCK_WRITE = ['stock:read', 'stock:write'];
+const ORDERS = ['brandorder:read', 'brandorder:write'];
 const GRANTS: Record<string, string[]> = {
-  ADMIN: ['user:read', 'user:create', 'user:update', ...CUSTOMER_TOOL, 'repair:read', 'repair:create', 'repair:attach', 'repair:transition', 'diagnosis:create', 'quote:read', 'quote:write', 'part:read', 'part:write', 'audit:read', 'emaillog:read', 'emaillog:retry', 'dashboard:read', 'settings:read', 'settings:update', 'repair:accounting'],
-  RECEPCION: [...CUSTOMER_TOOL, 'repair:read', 'repair:create', 'repair:attach', 'repair:transition', 'quote:read', 'part:read', 'dashboard:read', 'repair:accounting'],
-  TECNICO: ['customer:read', 'tool:read', 'repair:read', 'repair:attach', 'repair:transition', 'diagnosis:create', 'quote:read', 'quote:write', 'part:read', 'part:write', 'dashboard:read'],
+  ADMIN: ['user:read', 'user:create', 'user:update', ...CUSTOMER_TOOL, 'repair:read', 'repair:create', 'repair:attach', 'repair:transition', 'diagnosis:create', 'quote:read', 'quote:write', 'part:read', 'part:write', 'audit:read', 'emaillog:read', 'emaillog:retry', 'dashboard:read', 'settings:read', 'settings:update', 'repair:accounting', ...PRICELIST_ADMIN, ...STOCK_WRITE, ...ORDERS],
+  RECEPCION: [...CUSTOMER_TOOL, 'repair:read', 'repair:create', 'repair:attach', 'repair:transition', 'quote:read', 'part:read', 'dashboard:read', 'repair:accounting', 'pricelist:read', ...STOCK_WRITE, ...ORDERS],
+  TECNICO: ['customer:read', 'tool:read', 'repair:read', 'repair:attach', 'repair:transition', 'diagnosis:create', 'quote:read', 'quote:write', 'part:read', 'part:write', 'dashboard:read', 'pricelist:read', 'stock:read'],
   CLIENTE: [],
 };
 

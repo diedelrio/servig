@@ -64,6 +64,7 @@ afterAll(async () => {
   await prisma.user.deleteMany({ where: { email: { endsWith: DOMAIN } } });
   await prisma.toolInvoice.deleteMany({ where: { tool: { customerId: { in: customers.map((c) => c.id) } } } });
   await prisma.tool.deleteMany({ where: { customerId: { in: customers.map((c) => c.id) } } });
+  await prisma.customerAddress.deleteMany({ where: { customerId: { in: customers.map((c) => c.id) } } });
   await prisma.customer.deleteMany({ where: { id: { in: customers.map((c) => c.id) } } });
   server.close();
   await prisma.$disconnect();
@@ -96,9 +97,8 @@ describe('clientes', () => {
     expect(created.json.taxId).toBe(tax);
 
     const id = created.json.id;
-    const upd = await api(`/api/customers/${id}`, { method: 'PATCH', auth: rec.token, body: { phone: '', address: 'Calle 1' } });
+    const upd = await api(`/api/customers/${id}`, { method: 'PATCH', auth: rec.token, body: { phone: '' } });
     expect(upd.json.phone).toBeNull();
-    expect(upd.json.address).toBe('Calle 1');
     expect(upd.json.name).toBe('Taller Pérez S.L.'); // lo no enviado no cambia
   });
 
@@ -290,5 +290,80 @@ describe('factura de compra de la herramienta', () => {
     expect((await getInvoice(tec.token, t.json.id)).status).toBe(200);
     expect((await getInvoice(cli.token, t.json.id)).status).toBe(403);
     expect((await fetch(`${base}/api/tools/${t.json.id}/invoice`)).status).toBe(401);
+  });
+});
+
+describe('direcciones del cliente (RN-42)', () => {
+  const ADDR = { line1: 'C/ Colón 12', line2: '3.º B', postalCode: '46004', city: 'Valencia', province: 'Valencia', notes: 'Avisar al portero' };
+
+  it('al dar de alta se puede indicar la primera dirección, que queda como predeterminada', async () => {
+    const rec = await userWith('RECEPCION');
+    const c = await newCustomer(rec.token, { address: ADDR });
+    expect(c.status).toBe(201);
+    const ficha = await api(`/api/customers/${c.json.id}`, { auth: rec.token });
+    expect(ficha.json.addresses).toHaveLength(1);
+    expect(ficha.json.addresses[0]).toMatchObject({ ...ADDR, isDefault: true });
+    expect(ficha.json).not.toHaveProperty('address'); // el texto libre antiguo ya no existe
+    expect((await newCustomer(rec.token)).status).toBe(201); // sin dirección también vale: se completa más adelante
+  });
+
+  it('puede tener varias: la primera es la predeterminada, solo una a la vez, y al borrarla otra la releva', async () => {
+    const rec = await userWith('RECEPCION');
+    const c = await newCustomer(rec.token);
+    const url = `/api/customers/${c.json.id}/addresses`;
+    expect((await api(url, { auth: rec.token })).json).toEqual([]);
+
+    const a1 = await api(url, { method: 'POST', auth: rec.token, body: { ...ADDR, label: 'Casa' } });
+    expect(a1.status).toBe(201);
+    expect(a1.json.isDefault).toBe(true); // la primera siempre
+    const a2 = await api(url, { method: 'POST', auth: rec.token, body: { ...ADDR, line1: 'Av. del Mar 5', label: 'Obra' } });
+    expect(a2.json.isDefault).toBe(false);
+    const a3 = await api(url, { method: 'POST', auth: rec.token, body: { ...ADDR, line1: 'C/ Nueva 9', label: 'Taller', isDefault: true } });
+    let list = (await api(url, { auth: rec.token })).json as { id: number; isDefault: boolean }[];
+    expect(list.filter((a) => a.isDefault).map((a) => a.id)).toEqual([a3.json.id]);
+    expect(list[0].id).toBe(a3.json.id); // la predeterminada va primero
+
+    const up = await api(`${url}/${a2.json.id}`, { method: 'PATCH', auth: rec.token, body: { isDefault: true, city: 'Cullera' } });
+    expect(up.json).toMatchObject({ isDefault: true, city: 'Cullera', line1: 'Av. del Mar 5' });
+    list = (await api(url, { auth: rec.token })).json;
+    expect(list.filter((a) => a.isDefault)).toHaveLength(1);
+
+    expect((await api(`${url}/${a2.json.id}`, { method: 'DELETE', auth: rec.token })).status).toBe(204);
+    list = (await api(url, { auth: rec.token })).json;
+    expect(list).toHaveLength(2);
+    expect(list.filter((a) => a.isDefault)).toHaveLength(1); // otra pasó a ser la predeterminada
+    expect(await prisma.auditLog.count({ where: { action: 'CUSTOMER_ADDRESS_ADDED', entityId: String(c.json.id) } })).toBe(3);
+  });
+
+  it('exige calle, código postal y localidad; ya no admite la dirección como texto suelto', async () => {
+    const rec = await userWith('RECEPCION');
+    const c = await newCustomer(rec.token);
+    const url = `/api/customers/${c.json.id}/addresses`;
+    const bad = await api(url, { method: 'POST', auth: rec.token, body: { line1: 'ab' } });
+    expect(bad.status).toBe(400);
+    const fields = (bad.json.details as { field: string }[]).map((d) => d.field);
+    expect(fields).toEqual(expect.arrayContaining(['line1', 'postalCode', 'city']));
+    expect((await api(url, { method: 'POST', auth: rec.token, body: { ...ADDR, postalCode: '¡¡' } })).status).toBe(400);
+    expect((await newCustomer(rec.token, { address: 'Calle 1' })).status).toBe(400);
+    expect((await newCustomer(rec.token, { address: { line1: 'Calle sin código' } })).status).toBe(400);
+  });
+
+  it('el técnico las lee pero no las escribe; el cliente no usa estas rutas; una dirección ajena responde 404', async () => {
+    const rec = await userWith('RECEPCION');
+    const tec = await userWith('TECNICO');
+    const cli = await userWith('CLIENTE');
+    const c1 = await newCustomer(rec.token, { address: ADDR });
+    const c2 = await newCustomer(rec.token, { address: ADDR });
+    const mine = (await api(`/api/customers/${c1.json.id}/addresses`, { auth: rec.token })).json[0];
+    const other = (await api(`/api/customers/${c2.json.id}/addresses`, { auth: rec.token })).json[0];
+
+    expect((await api(`/api/customers/${c1.json.id}/addresses`, { auth: tec.token })).status).toBe(200);
+    expect((await api(`/api/customers/${c1.json.id}/addresses`, { method: 'POST', auth: tec.token, body: ADDR })).status).toBe(403);
+    expect((await api(`/api/customers/${c1.json.id}/addresses`, { auth: cli.token })).status).toBe(403);
+    // La dirección de otro cliente no se puede tocar por la ficha equivocada.
+    expect((await api(`/api/customers/${c1.json.id}/addresses/${other.id}`, { method: 'PATCH', auth: rec.token, body: { city: 'Cullera' } })).status).toBe(404);
+    expect((await api(`/api/customers/${c1.json.id}/addresses/${other.id}`, { method: 'DELETE', auth: rec.token })).status).toBe(404);
+    expect((await api(`/api/customers/${c2.json.id}/addresses`, { auth: rec.token })).json[0].city).toBe('Valencia');
+    expect(mine.id).not.toBe(other.id);
   });
 });

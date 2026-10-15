@@ -9,6 +9,7 @@ import { sniff } from '../../lib/fileType.js';
 import * as storage from '../../lib/storage.js';
 import { toolView } from '../customers/service.js';
 import { invoiceMeta } from '../customers/invoice.js';
+import { deliveryView, type DeliveryMethod } from '../../lib/delivery.js';
 import { allowedFor } from './workflow.js';
 import { overdueIds } from '../dashboard/service.js';
 import { countPending } from '../spareparts/service.js';
@@ -75,9 +76,11 @@ export async function createRepair(userId: number, role: string, i: CreateInput)
   return repair;
 }
 
-export async function listRepairs(q: { status?: string; search?: string; customerId?: number; filter?: string }) {
+export async function listRepairs(q: { status?: string; search?: string; customerId?: number; filter?: string; delivery?: string }) {
   const where: Prisma.RepairWhereInput = {};
   if (q.status) where.status = q.status as RepairStatus;
+  // «Recogidas por hacer»: pedidos con recogida a domicilio (junto con status=SOLICITADA, que sigue a la espera de la herramienta).
+  if (q.delivery && ['PICKUP', 'TRANSPORT', 'SHOP'].includes(q.delivery)) where.deliveryMethod = q.delivery as DeliveryMethod;
   if (q.customerId) where.customerId = q.customerId;
   // Enlazan con los contadores del dashboard: "atrasadas" y "pendientes de presupuesto".
   if (q.filter === 'overdue') where.id = { in: await overdueIds() };
@@ -102,7 +105,7 @@ export async function getRepair(id: number, role: string) {
   const r = await prisma.repair.findUnique({
     where: { id },
     include: {
-      customer: true,
+      customer: { include: { addresses: { orderBy: [{ isDefault: 'desc' }, { id: 'asc' }] } } },
       tool: { include: { invoice: invoiceMeta } },
       receivedBy: { select: { firstName: true, lastName: true } },
       history: { orderBy: { createdAt: 'asc' }, include: { user: { select: { firstName: true, lastName: true } } } },
@@ -112,7 +115,7 @@ export async function getRepair(id: number, role: string) {
   });
   if (!r) throw new HttpError(404, 'Reparación no encontrada');
   const pendingParts = await countPending(id);
-  return { ...r, tool: toolView(r.tool), business: await getBusiness(), allowedTransitions: allowedFor(r, role, { pendingParts }) };
+  return { ...r, delivery: deliveryView(r.deliveryMethod, r.pickupAddress), tool: toolView(r.tool), business: await getBusiness(), allowedTransitions: allowedFor(r, role, { pendingParts }) };
 }
 
 const safeName = (n: string) => n.replace(/[\\/\0\r\n]/g, '_').slice(0, 150) || 'archivo';

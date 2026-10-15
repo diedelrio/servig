@@ -13,7 +13,14 @@ const fields = {
   notes: z.string().trim().max(1000).optional(),
 };
 
-export const createPartSchema = z.object(fields);
+// Un repuesto de la lista de precios (sparePartId): descripción y precio salen de la lista y el stock se reserva. Si no, es un alta manual.
+export const createPartSchema = z.object({ ...fields, description: fields.description.optional(), cost: money.optional(), price: money.optional(), sparePartId: z.number().int().positive().optional() })
+  .superRefine((p, ctx) => {
+    if (p.sparePartId) return;
+    if (!p.description) ctx.addIssue({ code: 'custom', path: ['description'], message: 'Describe el repuesto' });
+    if (p.cost === undefined) ctx.addIssue({ code: 'custom', path: ['cost'], message: 'Indica el coste' });
+    if (p.price === undefined) ctx.addIssue({ code: 'custom', path: ['price'], message: 'Indica el precio' });
+  });
 export const updatePartSchema = z.object(fields).partial();
 
 export const partStatusSchema = z.object({

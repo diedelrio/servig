@@ -1,8 +1,8 @@
 import { useState } from 'react'
 
-export type QuoteItemView = { type: 'LABOR' | 'PART' | 'OTHER'; description: string; quantity: string; unitPrice: string; taxRate: string; lineNet: string }
+export type QuoteItemView = { type: 'LABOR' | 'PART' | 'PRODUCT' | 'OTHER'; description: string; quantity: string; unitPrice: string; taxRate: string; lineNet: string }
 
-const TYPE_LABEL = { LABOR: 'Mano de obra', PART: 'Repuesto', OTHER: 'Otro' }
+const TYPE_LABEL = { LABOR: 'Mano de obra', PART: 'Repuesto', PRODUCT: 'Producto', OTHER: 'Otro' }
 export const eur = (n: string | number) => `${Number(n).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`
 
 /** Detalle del presupuesto tal como lo ve el cliente (enlace y portal). */

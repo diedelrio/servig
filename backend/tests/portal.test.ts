@@ -52,7 +52,7 @@ let rec: Staff, tec: Staff, adm: Staff;
 async function client(name = 'Ana Portal') {
   const email = uniq('cli');
   const account = await userWith('CLIENTE', email); // la cuenta existe primero: se vincula al crear el cliente (RN-09)
-  const c = await api('/api/customers', { method: 'POST', auth: rec.token, body: { name, email, phone: '600999888', address: 'Calle Privada 5' } });
+  const c = await api('/api/customers', { method: 'POST', auth: rec.token, body: { name, email, phone: '600999888', address: { line1: 'Calle Privada 5', postalCode: '46002', city: 'Valencia' } } });
   const t = await api('/api/tools', { method: 'POST', auth: rec.token, body: { customerId: c.json.id, type: 'Taladro', brand: 'Bosch', model: 'P1' } });
   const r = await api('/api/repairs', { method: 'POST', auth: rec.token, body: { toolId: t.json.id, declaredFault: 'No enciende', visualState: 'Golpe en carcasa', accessories: 'Maletín' } });
   const repairId = r.json.id as number;

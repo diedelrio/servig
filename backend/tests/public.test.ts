@@ -400,3 +400,87 @@ describe('pedido web con garantía y factura', () => {
     expect(done.status).toBe(200);
   });
 });
+
+// ---------- Cómo llega la herramienta: recogida, transporte o taller (RN-41) ----------
+
+describe('pedido web: recogida a domicilio, transporte o taller', () => {
+  const ADDR = { line1: 'C/ Colón 12', line2: '3.º B', postalCode: '46004', city: 'Valencia', province: 'Valencia', notes: 'Avisar al portero' };
+  const mailFor = (email: string) => sent.filter((m) => m.to === email && m.type === 'REPAIR_STATUS_LINK').at(-1)?.html ?? '';
+  const confirmed = async (email: string, over: object = {}) => {
+    expect((await request(email, over)).status).toBe(202);
+    const ok = await confirm(tokenIn('PUBLIC_REQUEST_CONFIRM', email)!);
+    expect(ok.status).toBe(200);
+    return { ok, repair: await prisma.repair.findFirstOrThrow({ where: { number: ok.json.number }, include: { customer: { include: { addresses: true } } } }) };
+  };
+
+  it('sin sesión se puede saber dónde traerla y qué transporte usar', async () => {
+    const shop = await api('/api/public/shop');
+    expect(shop.status).toBe(200);
+    expect(Object.keys(shop.json).sort()).toEqual(['address', 'name', 'phone', 'transportInfo']);
+    expect(shop.json.transportInfo.length).toBeGreaterThan(10);
+  });
+
+  it('la recogida exige la dirección completa; transporte y taller no la piden', async () => {
+    const miss = await request(uniq('p'), { deliveryMethod: 'PICKUP' });
+    expect(miss.status).toBe(400);
+    expect(JSON.stringify(miss.json)).toContain('pickupAddress');
+    const partial = await request(uniq('p'), { deliveryMethod: 'PICKUP', pickupAddress: { line1: 'C/ Colón 12' } });
+    expect(partial.status).toBe(400);
+    const fields = (partial.json.details as { field: string }[]).map((d) => d.field);
+    expect(fields).toEqual(expect.arrayContaining(['pickupAddress.postalCode', 'pickupAddress.city']));
+    expect((await request(uniq('p'), { deliveryMethod: 'DRON' })).status).toBe(400);
+    expect((await request(uniq('p'), { deliveryMethod: 'TRANSPORT' })).status).toBe(202);
+    expect((await request(uniq('p'), { deliveryMethod: 'SHOP' })).status).toBe(202);
+    expect((await request(uniq('p'))).status).toBe(202); // sin decir nada: al taller
+  });
+
+  it('recogida: la reparación guarda la dirección, la ficha nueva la conserva como predeterminada y el correo lo explica', async () => {
+    const email = uniq('rec');
+    const { ok, repair } = await confirmed(email, { deliveryMethod: 'PICKUP', pickupAddress: ADDR });
+    expect(ok.json.deliveryMethod).toBe('PICKUP');
+    expect(repair).toMatchObject({ status: 'SOLICITADA', deliveryMethod: 'PICKUP', requiresQuote: true });
+    expect(repair.pickupAddress).toMatchObject({ line1: 'C/ Colón 12', postalCode: '46004', city: 'Valencia', notes: 'Avisar al portero' });
+    expect(repair.customer.addresses).toHaveLength(1);
+    expect(repair.customer.addresses[0]).toMatchObject({ line1: 'C/ Colón 12', isDefault: true });
+    expect(mailFor(email)).toContain('Recogida a domicilio');
+    expect(mailFor(email)).toContain('C/ Colón 12, 3.º B, 46004 Valencia');
+    expect(mailFor(email)).not.toContain('Traiga la herramienta');
+    const hist = await prisma.repairStatusHistory.findFirstOrThrow({ where: { repairId: repair.id } });
+    expect(hist.comment).toContain('recogida a domicilio');
+  });
+
+  it('si el email ya tenía ficha, su libreta no se toca; el pedido conserva la dirección que indicó (RN-36)', async () => {
+    const email = uniq('exist');
+    const c = await api('/api/customers', { method: 'POST', auth: rec.token, body: { name: 'Ya Existía', email, phone: '611' } });
+    expect(c.status).toBe(201);
+    const { repair } = await confirmed(email, { deliveryMethod: 'PICKUP', pickupAddress: ADDR });
+    expect(repair.customerId).toBe(c.json.id);
+    expect(repair.customer.addresses).toHaveLength(0);
+    expect(repair.pickupAddress).toMatchObject({ line1: 'C/ Colón 12' });
+  });
+
+  it('transporte y taller: el correo indica el servicio de transporte o dónde traerla; no se guarda dirección', async () => {
+    const shop = (await api('/api/public/shop')).json as { transportInfo: string };
+    const t = uniq('tra');
+    const tr = await confirmed(t, { deliveryMethod: 'TRANSPORT', pickupAddress: ADDR }); // la dirección que sobre se ignora
+    expect(tr.repair).toMatchObject({ deliveryMethod: 'TRANSPORT', pickupAddress: null });
+    expect(tr.repair.customer.addresses).toHaveLength(0);
+    expect(mailFor(t)).toContain('servicio de transporte');
+    expect(mailFor(t)).toContain(shop.transportInfo);
+
+    const s = uniq('loc');
+    const sh = await confirmed(s, { deliveryMethod: 'SHOP' });
+    expect(sh.repair.deliveryMethod).toBe('SHOP');
+    expect(mailFor(s)).toContain('Traiga la herramienta al taller');
+  });
+
+  it('la consulta sin cuenta dice cómo llega pero nunca muestra la dirección (RN-37)', async () => {
+    const email = uniq('cons');
+    await confirmed(email, { deliveryMethod: 'PICKUP', pickupAddress: ADDR });
+    const link = decodeURIComponent(mailFor(email).match(/consulta\?token=([^"]+)"/)![1]);
+    const st = await api(`/api/public/status/${encodeURIComponent(link)}`);
+    expect(st.status).toBe(200);
+    expect(st.json.deliveryMethod).toBe('PICKUP');
+    expect(JSON.stringify(st.json)).not.toContain('Colón');
+  });
+});

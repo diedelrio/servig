@@ -39,8 +39,8 @@ export async function listAudit(q: AuditQuery) {
 
 /** Acciones distintas que existen, para poblar el filtro. */
 export async function auditActions() {
-  const rows = await prisma.auditLog.findMany({ distinct: ['action'], select: { action: true }, orderBy: { action: 'asc' } });
-  return rows.map((r) => r.action);
+  const rows = await prisma.auditLog.findMany({ distinct: ['action'], select: { action: true } });
+  return rows.map((r) => r.action).sort(); // en código: el orden de PostgreSQL ignora los guiones bajos y varía entre servidores
 }
 
 export type EmailQuery = { status?: string; type?: string; to?: string; before?: number; limit?: number }

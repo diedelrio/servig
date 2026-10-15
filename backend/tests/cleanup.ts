@@ -33,6 +33,7 @@ export async function cleanup(prisma: PrismaClient, domain: string) {
   await prisma.toolInvoice.deleteMany({ where: { tool: { customerId: { in: cIds } } } });
   await prisma.tool.deleteMany({ where: { customerId: { in: cIds } } });
   await prisma.user.updateMany({ where: { customerId: { in: cIds } }, data: { customerId: null } });
+  await prisma.customerAddress.deleteMany({ where: { customerId: { in: cIds } } });
   await prisma.customer.deleteMany({ where: { id: { in: cIds } } });
 
   const where = { userId: { in: uIds } };
@@ -44,5 +45,6 @@ export async function cleanup(prisma: PrismaClient, domain: string) {
     where: { OR: [where, { entity: 'Repair', entityId: { in: rIds.map(String) } }, { data: { path: ['email'], string_contains: domain } }] },
   });
   await prisma.emailLog.deleteMany({ where: { to: { endsWith: domain } } });
+  await prisma.priceListImport.deleteMany({ where: { userId: { in: uIds } } }); // sus copias de seguridad caen en cascada
   await prisma.user.deleteMany({ where: { id: { in: uIds } } });
 }

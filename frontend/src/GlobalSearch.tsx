@@ -19,7 +19,7 @@ export default function GlobalSearch() {
     if (q.trim().length < 2) return
     let cancelled = false
     const t = setTimeout(() => {
-      api.get<Result>('/search', { params: { q } }).then((x) => { if (!cancelled) { setR(x.data); setOpen(true) } }).catch(() => {})
+      api.get<Result>('/search', { params: { q }, silent: true }).then((x) => { if (!cancelled) { setR(x.data); setOpen(true) } }).catch(() => {})
     }, 250)
     return () => { cancelled = true; clearTimeout(t) }
   }, [q])

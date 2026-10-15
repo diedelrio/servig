@@ -59,6 +59,24 @@ export const SETTING_DEFS: SettingDef[] = [
     section: 'params', key: 'business.receiptTerms', group: 'Datos del taller', label: 'Texto del resguardo', kind: 'text', maxLength: 1000, required: true,
     description: 'Condiciones que se imprimen al pie del resguardo de recepción.', default: env.business.receiptTerms,
   },
+  {
+    section: 'params', key: 'pickup.transportInfo', group: 'Recogida y entrega', label: 'Servicio de transporte recomendado', kind: 'text', maxLength: 500,
+    description: 'Lo ve el cliente que no pide recogida a domicilio (junto con la dirección del taller): qué transportista puede usar y cómo enviarla.',
+    default: 'Puede enviarla con la agencia de transporte que prefiera, bien embalada y con su número de resguardo a la vista, a la dirección del taller.',
+  },
+  {
+    section: 'params', key: 'pricing.pvpIncludesTax', group: 'Lista de precios', label: 'El PVP de la lista incluye IVA', kind: 'number', unit: '0 = no, 1 = sí', min: 0, max: 1, integer: true,
+    description: 'Si es 1, el precio de la lista de repuestos y productos ya lleva IVA: en el presupuesto se descuenta el IVA de la línea para que el cliente pague exactamente el PVP. Si es 0 (lo habitual en listas profesionales), el PVP se toma como precio sin IVA y el IVA se suma.',
+    default: '0',
+  },
+  {
+    section: 'params', key: 'orders.autoSend', group: 'Pedidos a marcas', label: 'Enviar a diario los pedidos a las marcas', kind: 'number', unit: '0 = no, 1 = sí', min: 0, max: 1, integer: true,
+    description: 'Si es 1, una vez al día se agrupan los repuestos que faltan por marca y se envía un solo correo a cada una. Si es 0, los pedidos solo se generan y envían a mano desde Pedidos a marcas.', default: '1',
+  },
+  {
+    section: 'params', key: 'orders.sendHour', group: 'Pedidos a marcas', label: 'Hora del envío diario', kind: 'number', unit: 'hora (0–23)', min: 0, max: 23, integer: true,
+    description: 'Hora del día (hora del servidor) a partir de la cual se hace la consolidación y el envío diario de pedidos a las marcas.', default: '17',
+  },
   // ---- Sistema: sesiones, enlaces, adjuntos y numeración ----
   { section: 'system', key: 'session.accessMinutes', group: 'Sesión', label: 'Duración del acceso (token JWT)', kind: 'number', unit: 'minutos', min: 5, max: 120, integer: true, description: 'Tiempo que vale cada token de acceso; luego se renueva solo con la sesión. Más corto es más seguro. Rige en los tokens que se emitan desde ahora.', default: '15' },
   { section: 'system', key: 'session.refreshDays', group: 'Sesión', label: 'Duración de la sesión', kind: 'number', unit: 'días', min: 1, max: 90, integer: true, description: 'Días sin volver a iniciar sesión. Rige en las sesiones que se inicien desde ahora.', default: '7' },
@@ -67,6 +85,7 @@ export const SETTING_DEFS: SettingDef[] = [
   { section: 'system', key: 'link.inviteHours', group: 'Enlaces de un solo uso', label: 'Invitación de personal', kind: 'number', unit: 'horas', min: 1, max: 336, integer: true, description: 'Vigencia del enlace con el que una persona nueva del taller define su contraseña.', default: '72' },
   { section: 'system', key: 'link.publicConfirmHours', group: 'Enlaces de un solo uso', label: 'Confirmación de solicitud web', kind: 'number', unit: 'horas', min: 1, max: 168, integer: true, description: 'Vigencia del enlace con el que quien pide una reparación desde la web pública confirma su correo.', default: '24' },
   { section: 'system', key: 'link.statusViewHours', group: 'Enlaces de un solo uso', label: 'Consulta de estado sin cuenta', kind: 'number', unit: 'horas', min: 1, max: 168, integer: true, description: 'Vigencia del enlace temporal (solo lectura) para consultar el estado de una reparación sin usuario.', default: '24' },
+  { section: 'system', key: 'pricelist.backupsToKeep', group: 'Lista de precios', label: 'Copias de seguridad que se conservan', kind: 'number', unit: 'importaciones', min: 1, max: 100, integer: true, description: 'Antes de cada importación se guarda copia de la lista vigente; se conservan las de las últimas importaciones de cada lista y se borran las más antiguas (el registro de la importación queda).', default: '10' },
   { section: 'system', key: 'attachments.maxMb', group: 'Adjuntos', label: 'Tamaño máximo por archivo', kind: 'number', unit: 'MB', min: 1, max: 50, integer: true, description: 'Fotos y PDF de una reparación.', default: '10' },
   { section: 'system', key: 'attachments.maxPerRepair', group: 'Adjuntos', label: 'Máximo de adjuntos por reparación', kind: 'number', unit: 'archivos', min: 1, max: 200, integer: true, description: 'Al llegar al máximo no se aceptan más.', default: '30' },
   { section: 'system', key: 'numbering.prefix', group: 'Numeración del resguardo', label: 'Prefijo del número', kind: 'text', maxLength: 10, required: true, pattern: /^[A-Z0-9]+$/, patternHint: 'solo letras mayúsculas y números, sin espacios', description: 'Formato final: PREFIJO-AAAA-NNNNNN. Los números ya emitidos no cambian; el contador anual del nuevo prefijo empieza en 1.', default: 'REP' },

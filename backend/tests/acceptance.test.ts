@@ -95,7 +95,7 @@ describe('1-2. Un cliente se registra y su herramienta recorre todo el taller ha
 
     expect((await go(J.repairId, 'EN_REVISION', tec)).status).toBe(200);
     await api(`/api/repairs/${J.repairId}/diagnosis`, { method: 'POST', auth: tec.token, body: { text: 'Inducido quemado', visibleToCustomer: true } });
-    await api(`/api/repairs/${J.repairId}/quote`, { method: 'PUT', auth: tec.token, body: { items: [{ type: 'LABOR', description: 'Rebobinado', quantity: 1, unitPrice: 45, taxRate: 21 }, { type: 'PART', description: 'Escobillas', quantity: 2, unitPrice: 5, taxRate: 21 }] } });
+    await api(`/api/repairs/${J.repairId}/quote`, { method: 'PUT', auth: tec.token, body: { items: [{ type: 'LABOR', description: 'Rebobinado', quantity: 1, unitPrice: 45, taxRate: 21 }, { type: 'OTHER', description: 'Escobillas', quantity: 2, unitPrice: 5, taxRate: 21 }] } });
     expect((await api(`/api/repairs/${J.repairId}/quote/send`, { method: 'POST', auth: tec.token })).status).toBe(200);
     expect(await stateOf(J.repairId)).toBe('PRESUPUESTO_PENDIENTE_APROBACION');
 
@@ -250,7 +250,7 @@ describe('9-10. Resguardo y dashboard', () => {
   it('el dashboard refleja el estado del taller', async () => {
     const { counts } = await dashboard({ customerId: J.customerId });
     expect(counts).toMatchObject({ awaitingApproval: 1, readyForPickup: 0, overdue: 0 }); // una entregada y una esperando respuesta
-    expect(Object.keys(counts)).toHaveLength(12);
+    expect(Object.keys(counts)).toHaveLength(14);
   });
 });
 

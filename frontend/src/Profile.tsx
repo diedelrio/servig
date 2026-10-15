@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api, apiError } from './api'
 import { useAuth } from './auth'
+import ClientProfile from './ClientProfile'
 
 const ROLE_LABEL: Record<string, string> = {
   ADMIN: 'Administrador', RECEPCION: 'Recepción', TECNICO: 'Técnico', CLIENTE: 'Cliente',
@@ -13,6 +14,7 @@ export default function Profile() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   if (!user) return null
+  if (user.role === 'CLIENTE') return <ClientProfile /> // el cliente gestiona aquí sus datos, domicilios y herramientas (RN-43)
 
   const changePassword = async () => {
     setBusy(true); setMsg(''); setError('')

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, apiError } from './api'
 import { fmtDateTime } from './status'
+import { Loading } from './Spinner'
 
 // ---------- Registro de correos ----------
 
@@ -172,7 +173,7 @@ export function RepairAudit({ repairId }: { repairId: number }) {
   return (
     <details className="panel" onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
       <summary>Auditoría de esta reparación</summary>
-      {open && (rows ? <AuditTable rows={rows} /> : <p>Cargando…</p>)}
+      {open && (rows ? <AuditTable rows={rows} /> : <Loading compact />)}
     </details>
   )
 }

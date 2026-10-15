@@ -23,6 +23,19 @@ export const inviteMail = (name: string, role: string, token: string) => ({
     <p><a href="${link('/reset-password', token)}">Definir contraseña</a></p><p>El enlace vence en 72 horas.</p>`),
 });
 
+/** Párrafo que explica cómo hacernos llegar la herramienta, según la opción elegida (RN-41). Sin datos de entrega: el texto de siempre. */
+export const deliveryHtml = (d?: { method: string; addressText?: string | null; shop: { name: string; address: string; phone: string; transportInfo: string } }) => {
+  if (!d || d.method === 'SHOP') {
+    const where = d?.shop.address ? `: <b>${esc(d.shop.address)}</b>` : '';
+    const tel = d?.shop.phone ? ` (tel. ${esc(d.shop.phone)})` : '';
+    return `<p>Traiga la herramienta al taller${where}${tel} para que la recibamos y la revisemos.</p>`;
+  }
+  if (d.method === 'PICKUP') {
+    return `<p><b>Recogida a domicilio:</b> pasaremos a recoger la herramienta por <b>${esc(d.addressText ?? '')}</b>. Nos pondremos en contacto con usted para acordar el día y la hora.</p>`;
+  }
+  return `<p>Enviará la herramienta con un servicio de transporte. ${esc(d.shop.transportInfo)}${d.shop.address ? ` Dirección del taller: <b>${esc(d.shop.address)}</b>.` : ''}</p>`;
+};
+
 export const repairReceivedMail = (name: string, r: { number: string; tool: string; fault: string }) => ({
   subject: `Herramienta recibida · ${r.number}`,
   html: wrap(`<p>Hola ${esc(name)}, hemos recibido su herramienta para diagnóstico.</p>
@@ -30,11 +43,12 @@ export const repairReceivedMail = (name: string, r: { number: string; tool: stri
     <p>Le avisaremos cuando el presupuesto esté disponible. No se realizará ninguna reparación sin su aprobación.</p>`),
 });
 
-export const repairRequestedMail = (name: string, r: { number: string; tool: string; fault: string }) => ({
+export const repairRequestedMail = (name: string, r: { number: string; tool: string; fault: string; delivery?: Parameters<typeof deliveryHtml>[0] }) => ({
   subject: `Solicitud de reparación registrada · ${r.number}`,
   html: wrap(`<p>Hola ${esc(name)}, hemos registrado su solicitud de reparación.</p>
     <p><b>Solicitud:</b> ${r.number}<br><b>Herramienta:</b> ${esc(r.tool)}<br><b>Avería indicada:</b> ${esc(r.fault)}</p>
-    <p>Traiga la herramienta al taller para que la recibamos y la revisemos. Le avisaremos cuando el presupuesto esté disponible; no se realizará ninguna reparación sin su aprobación.</p>`),
+    ${deliveryHtml(r.delivery)}
+    <p>Le avisaremos cuando el presupuesto esté disponible; no se realizará ninguna reparación sin su aprobación.</p>`),
 });
 
 export const publicRequestConfirmMail = (name: string, token: string, hours: number) => ({
@@ -46,12 +60,12 @@ export const publicRequestConfirmMail = (name: string, token: string, hours: num
 
 export const repairStatusLinkMail = (
   name: string,
-  r: { number: string; token: string; hours: number; welcome?: boolean; tool?: string; fault?: string },
+  r: { number: string; token: string; hours: number; welcome?: boolean; tool?: string; fault?: string; delivery?: Parameters<typeof deliveryHtml>[0] },
 ) => ({
   subject: r.welcome ? `Solicitud registrada · ${r.number}` : `Consulta de su reparación · ${r.number}`,
   html: wrap(`<p>Hola ${esc(name)}, ${r.welcome ? 'hemos registrado su solicitud de reparación.' : 'este es su enlace para consultar el estado de su reparación.'}</p>
     <p><b>Número de resguardo:</b> ${r.number}${r.tool ? `<br><b>Herramienta:</b> ${esc(r.tool)}` : ''}${r.fault ? `<br><b>Avería indicada:</b> ${esc(r.fault)}` : ''}</p>
-    ${r.welcome ? '<p>Traiga la herramienta al taller para que la recibamos y la revisemos.</p>' : ''}
+    ${r.welcome ? deliveryHtml(r.delivery) : ''}
     <p><a href="${link('/consulta', r.token)}">Ver el estado de mi reparación</a></p>
     <p>El enlace es personal y vence en ${r.hours} horas; puede volver a pedir otro con su número de resguardo y este correo.</p>
     <p>Para aprobar o rechazar un presupuesto necesita un usuario: cree su cuenta con este mismo correo y verá todas sus reparaciones.</p>`),
@@ -102,4 +116,22 @@ export const repairReadyMail = (name: string, r: { number: string; tool: string 
 export const passwordChangedMail =(name: string) => ({
   subject: 'Tu contraseña fue cambiada',
   html: wrap(`<p>Hola ${esc(name)}, tu contraseña se cambió correctamente. Si no fuiste tú, contacta con el taller.</p>`),
+});
+
+/** Pedido consolidado de repuestos a una marca (RN-46). No lleva datos de clientes: solo lo que la marca necesita para servirlo. */
+export const brandOrderMail = (o: {
+  number: string; brand: string; shop: { name: string; address: string; phone: string }; notes?: string | null
+  lines: { material: string; ean?: string | null; description: string; quantity: number }[]
+}) => ({
+  subject: `Pedido de repuestos ${o.number} · ${o.shop.name}`,
+  html: `<div style="font-family:sans-serif;max-width:640px">
+    <p>Buenos días,</p>
+    <p>Les enviamos el pedido <strong>${esc(o.number)}</strong> de repuestos ${esc(o.brand)}. Rogamos confirmen recepción y fecha prevista de entrega, indicando su número de pedido.</p>
+    <table style="border-collapse:collapse;width:100%;font-size:14px">
+      <thead><tr>${['Material', 'EAN', 'Descripción', 'Cant.'].map((h, i) => `<th style="text-align:${i === 3 ? 'right' : 'left'};border-bottom:2px solid #1d4e89;padding:6px 8px">${h}</th>`).join('')}</tr></thead>
+      <tbody>${o.lines.map((l) => `<tr><td style="border-bottom:1px solid #ddd;padding:6px 8px"><strong>${esc(l.material)}</strong></td><td style="border-bottom:1px solid #ddd;padding:6px 8px">${esc(l.ean ?? '')}</td><td style="border-bottom:1px solid #ddd;padding:6px 8px">${esc(l.description)}</td><td style="border-bottom:1px solid #ddd;padding:6px 8px;text-align:right">${l.quantity}</td></tr>`).join('')}</tbody>
+    </table>
+    ${o.notes ? `<p><strong>Observaciones:</strong> ${esc(o.notes)}</p>` : ''}
+    <p>Gracias.<br>${esc(o.shop.name)}${o.shop.phone ? `<br>Tel. ${esc(o.shop.phone)}` : ''}${o.shop.address ? `<br>${esc(o.shop.address)}` : ''}</p>
+  </div>`,
 });

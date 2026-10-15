@@ -4,6 +4,8 @@ import { api, apiError } from './api'
 import { useAuth } from './auth'
 import { fmtDateTime } from './status'
 import type { RepairFull } from './RepairDetail'
+import { CatalogPicker } from './CatalogPicker'
+import { itemCode, itemName, type CatalogItem, type CatalogKind } from './catalogUtils'
 
 // ---------- Diagnóstico ----------
 
@@ -48,16 +50,21 @@ export function DiagnosisPanel({ repair, onChange }: { repair: RepairFull; onCha
 
 // ---------- Presupuesto ----------
 
-type Item = { type: 'LABOR' | 'PART' | 'OTHER'; description: string; quantity: string; unitPrice: string; taxRate: string }
+type LineStock = { available: number; shortage: number; currentPrice: string | null; active: boolean }
+type Item = {
+  type: 'LABOR' | 'PART' | 'PRODUCT' | 'OTHER'; description: string; quantity: string; unitPrice: string; taxRate: string
+  /** Repuesto o producto de la lista de precios: la descripción y el precio los pone el servidor. */
+  sparePartId?: number; productId?: number; stock?: LineStock | null
+}
 type Version = {
   id: number; version: number; status: string; notes: string | null; sentAt: string | null; validUntil: string | null
   subtotal: string; taxTotal: string; total: string
   approval: { decision: string; decidedAt: string; origin: string; ip: string | null; comment: string | null } | null
-  items: { id: number; type: Item['type']; description: string; quantity: string; unitPrice: string; taxRate: string; lineNet: string; lineTax: string }[]
+  items: { id: number; type: Item['type']; description: string; quantity: string; unitPrice: string; taxRate: string; lineNet: string; lineTax: string; sparePartId: number | null; productId: number | null; stock: LineStock | null }[]
 }
 type QuoteResp = { quote: { currentVersion: number; status: string; versions: Version[] } | null; defaultTaxRate: number; validDays: number }
 
-const TYPE_LABEL = { LABOR: 'Mano de obra', PART: 'Repuesto', OTHER: 'Otro' }
+const TYPE_LABEL = { LABOR: 'Mano de obra', PART: 'Repuesto', PRODUCT: 'Producto', OTHER: 'Otro' }
 const QSTATUS: Record<string, string> = { BORRADOR: 'Borrador', ENVIADO: 'Enviado', APROBADO: 'Aprobado', RECHAZADO: 'Rechazado', VENCIDO: 'Vencido', CANCELADO: 'Cancelado' }
 const eur = (n: number | string) => `${Number(n).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
@@ -80,7 +87,7 @@ function VersionTable({ v }: { v: Version }) {
         <thead><tr><th>Concepto</th><th>Tipo</th><th>Cant.</th><th>Precio</th><th>IVA %</th><th>Neto</th></tr></thead>
         <tbody>
           {v.items.map((i) => (
-            <tr key={i.id}><td>{i.description}</td><td>{TYPE_LABEL[i.type]}</td><td>{i.quantity}</td><td>{eur(i.unitPrice)}</td><td>{i.taxRate}</td><td>{eur(i.lineNet)}</td></tr>
+            <tr key={i.id}><td>{i.description}{i.stock && i.stock.shortage > 0 && <> <small className="muted">· faltan {i.stock.shortage} en stock{i.type === 'PART' ? ': se pedirán a la marca al aprobar' : ''}</small></>}</td><td>{TYPE_LABEL[i.type]}</td><td>{i.quantity}</td><td>{eur(i.unitPrice)}</td><td>{i.taxRate}</td><td>{eur(i.lineNet)}</td></tr>
           ))}
           <tr><td colSpan={5} className="actions">Subtotal</td><td>{eur(v.subtotal)}</td></tr>
           <tr><td colSpan={5} className="actions">IVA</td><td>{eur(v.taxTotal)}</td></tr>
@@ -101,12 +108,13 @@ export function QuotePanel({ repair, onChange }: { repair: RepairFull; onChange:
   const [error, setError] = useState('')
   const [info, setInfo] = useState('')
   const [busy, setBusy] = useState(false)
+  const [picker, setPicker] = useState<CatalogKind | null>(null)
 
   const load = useCallback(() => {
     api.get<QuoteResp>(`/repairs/${repair.id}/quote`).then((r) => {
       setData(r.data)
       const cur = r.data.quote?.versions.find((v) => v.version === r.data.quote!.currentVersion)
-      setItems(cur ? cur.items.map((i) => ({ type: i.type, description: i.description, quantity: i.quantity, unitPrice: i.unitPrice, taxRate: i.taxRate })) : [])
+      setItems(cur ? cur.items.map((i) => ({ type: i.type, description: i.description, quantity: i.quantity, unitPrice: i.unitPrice, taxRate: i.taxRate, sparePartId: i.sparePartId ?? undefined, productId: i.productId ?? undefined, stock: i.stock })) : [])
       setNotes(cur?.notes ?? '')
     }).catch(() => {})
   }, [repair.id])
@@ -127,7 +135,10 @@ export function QuotePanel({ repair, onChange }: { repair: RepairFull; onChange:
     try { await fn(); setInfo(ok); load(); onChange() } catch (e) { setError(apiError(e).message) } finally { setBusy(false) }
   }
   const payload = () => ({
-    items: items.map((i) => ({ ...i, quantity: Number(i.quantity), unitPrice: Number(i.unitPrice), taxRate: Number(i.taxRate) })),
+    // Repuestos y productos viajan solo con su id: el precio y la descripción los pone el servidor con la lista vigente.
+    items: items.map((i) => i.sparePartId || i.productId
+      ? { type: i.type, quantity: Number(i.quantity), taxRate: Number(i.taxRate), sparePartId: i.sparePartId, productId: i.productId }
+      : { type: i.type, description: i.description, quantity: Number(i.quantity), unitPrice: Number(i.unitPrice), taxRate: Number(i.taxRate) }),
     notes,
   })
   const save = () => run(() => api.put(`/repairs/${repair.id}/quote`, payload()), 'Borrador guardado.')
@@ -136,7 +147,15 @@ export function QuotePanel({ repair, onChange }: { repair: RepairFull; onChange:
     run(async () => { await api.put(`/repairs/${repair.id}/quote`, payload()); await api.post(`/repairs/${repair.id}/quote/send`) }, 'Presupuesto enviado.')
   }
   const patch = (idx: number, p: Partial<Item>) => setItems(items.map((it, i) => (i === idx ? { ...it, ...p } : it)))
-  const addRow = (type: Item['type'] = 'LABOR') => setItems([...items, { type, description: '', quantity: '1', unitPrice: '0', taxRate: String(data.defaultTaxRate) }])
+  const addRow = (type: 'LABOR' | 'OTHER' = 'LABOR') => setItems([...items, { type, description: '', quantity: '1', unitPrice: '0', taxRate: String(data.defaultTaxRate) }])
+  const addCatalog = (kind: CatalogKind, i: CatalogItem) => {
+    setItems([...items, {
+      type: kind === 'parts' ? 'PART' : 'PRODUCT', description: `${itemCode(i)} · ${itemName(i)}`, quantity: '1', unitPrice: i.price ?? '0', taxRate: String(data.defaultTaxRate),
+      sparePartId: kind === 'parts' ? i.id : undefined, productId: kind === 'products' ? i.id : undefined,
+      stock: { available: i.stock.available, shortage: Math.max(1 - i.stock.available, 0), currentPrice: i.price, active: i.active },
+    }])
+    setPicker(null)
+  }
 
   return (
     <>
@@ -158,10 +177,25 @@ export function QuotePanel({ repair, onChange }: { repair: RepairFull; onChange:
               <tbody>
                 {items.map((it, idx) => (
                   <tr key={idx}>
-                    <td><select value={it.type} onChange={(e) => patch(idx, { type: e.target.value as Item['type'] })}>{Object.entries(TYPE_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></td>
-                    <td><input value={it.description} maxLength={300} onChange={(e) => patch(idx, { description: e.target.value })} aria-label="Concepto" /></td>
-                    <td><input className="num" type="number" min="0" step="0.01" value={it.quantity} onChange={(e) => patch(idx, { quantity: e.target.value })} aria-label="Cantidad" /></td>
-                    <td><input className="num" type="number" min="0" step="0.01" value={it.unitPrice} onChange={(e) => patch(idx, { unitPrice: e.target.value })} aria-label="Precio" /></td>
+                    <td>{it.sparePartId || it.productId
+                      ? <span className="badge">{TYPE_LABEL[it.type]}</span>
+                      : <select value={it.type} onChange={(e) => patch(idx, { type: e.target.value as Item['type'] })}>{(['LABOR', 'OTHER'] as const).map((v) => <option key={v} value={v}>{TYPE_LABEL[v]}</option>)}</select>}</td>
+                    <td>{it.sparePartId || it.productId ? (
+                      <>
+                        {it.description}
+                        {it.stock && (() => {
+                          const short = Math.max((Number(it.quantity) || 0) - it.stock.available, 0)
+                          return short > 0
+                            ? <div><small className={it.type === 'PRODUCT' ? 'error' : 'muted'}>{it.type === 'PRODUCT' ? `Solo hay ${it.stock.available} disponibles` : `Stock ${it.stock.available}: faltan ${short}, se pedirán a la marca al aprobar`}</small></div>
+                            : <div><small className="muted">En stock: {it.stock.available} disponibles</small></div>
+                        })()}
+                        {it.stock?.currentPrice && it.stock.currentPrice !== it.unitPrice && <div><small className="muted">La lista ahora marca {eur(it.stock.currentPrice)}: se actualizará al guardar</small></div>}
+                      </>
+                    ) : <input value={it.description} maxLength={300} onChange={(e) => patch(idx, { description: e.target.value })} aria-label="Concepto" />}</td>
+                    <td><input className="num" type="number" min={it.sparePartId || it.productId ? 1 : 0} step={it.sparePartId || it.productId ? 1 : 0.01} value={it.quantity} onChange={(e) => patch(idx, { quantity: e.target.value })} aria-label="Cantidad" /></td>
+                    <td>{it.sparePartId || it.productId
+                      ? <span title="Precio de la lista de precios">{eur(it.unitPrice)}</span>
+                      : <input className="num" type="number" min="0" step="0.01" value={it.unitPrice} onChange={(e) => patch(idx, { unitPrice: e.target.value })} aria-label="Precio" />}</td>
                     <td><input className="num" type="number" min="0" max="100" step="0.01" value={it.taxRate} onChange={(e) => patch(idx, { taxRate: e.target.value })} aria-label="IVA" /></td>
                     <td><button type="button" className="link" onClick={() => setItems(items.filter((_, i) => i !== idx))}>Quitar</button></td>
                   </tr>
@@ -172,9 +206,11 @@ export function QuotePanel({ repair, onChange }: { repair: RepairFull; onChange:
           </div>
           <div className="row">
             <button type="button" className="link" onClick={() => addRow('LABOR')}>+ Mano de obra</button>
-            <button type="button" className="link" onClick={() => addRow('PART')}>+ Repuesto</button>
+            <button type="button" className="link" onClick={() => setPicker('parts')}>+ Repuesto (lista de precios)</button>
+            <button type="button" className="link" onClick={() => setPicker('products')}>+ Producto (lista de precios)</button>
             <button type="button" className="link" onClick={() => addRow('OTHER')}>+ Otro</button>
           </div>
+          {picker && <CatalogPicker kind={picker} onPick={(i) => addCatalog(picker, i)} onClose={() => setPicker(null)} />}
           <label>Notas para el cliente<input value={notes} maxLength={1000} onChange={(e) => setNotes(e.target.value)} /></label>
           <p className="totals">Subtotal {eur(totals.sub)} · IVA {eur(totals.tax)} · <b>Total {eur(totals.total)}</b> <small>(el servidor confirma el importe final al guardar)</small></p>
           <div className="row">

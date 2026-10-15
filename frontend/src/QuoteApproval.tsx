@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api } from './api'
 import { QuoteTable, type QuoteItemView } from './QuoteDecision'
+import { Loading } from './Spinner'
 
 type View = {
   state: 'OPEN' | 'DECIDED' | 'WITHDRAWN' | 'EXPIRED' | 'REPLACED' | 'LINK_EXPIRED'
@@ -34,7 +35,7 @@ export default function QuoteApproval() {
   }, [token])
 
   if (error && !v) return <main className="card"><h1>Presupuesto</h1><p className="error">{error}</p></main>
-  if (!v) return <main className="card"><p>Cargando…</p></main>
+  if (!v) return <main className="card"><Loading /></main>
 
   const head = (
     <>

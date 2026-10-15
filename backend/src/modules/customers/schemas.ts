@@ -12,10 +12,26 @@ const customerFields = {
   taxId,
   email,
   phone: text(40),
-  address: text(250),
   notes: text(2000),
 };
-export const createCustomerSchema = z.object(customerFields);
+
+// Dirección (RN-42). Calle, código postal y localidad son obligatorios al crearla o completarla; el resto, opcional.
+export const addressFields = {
+  label: text(60),
+  line1: z.string().trim().min(3, 'Indique la calle y el número').max(200),
+  line2: text(120),
+  postalCode: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9 -]{1,8}[A-Za-z0-9]$/, 'Código postal no válido'),
+  city: z.string().trim().min(2, 'Indique la localidad').max(100),
+  province: text(80),
+  notes: text(300),
+};
+export const addressSchema = z.object(addressFields);
+export type AddressInput = z.infer<typeof addressSchema>;
+export const addressWriteSchema = addressSchema.extend({ isDefault: z.boolean().optional(), isFiscal: z.boolean().optional() });
+export const addressUpdateSchema = addressWriteSchema.partial();
+
+// Al dar de alta un cliente se puede indicar ya su primera dirección (queda como predeterminada).
+export const createCustomerSchema = z.object({ ...customerFields, address: addressSchema.optional() });
 export const updateCustomerSchema = z.object(customerFields).partial();
 
 const toolFields = {

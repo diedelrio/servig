@@ -8,6 +8,7 @@ import { HttpError } from '../../lib/http.js';
 import { hashToken, newToken } from '../../lib/security.js';
 import { quoteDecisionMail, staffQuoteDecisionMail } from '../../lib/emailTemplates.js';
 import { transitionRepair } from '../repairs/workflow.js';
+import { allocateApprovedVersion } from '../stock/allocation.js';
 import { expireDueQuotes } from './service.js';
 
 type Db = Prisma.TransactionClient | typeof prisma;
@@ -154,6 +155,11 @@ export async function decideQuote(i: DecideInput) {
   const repair = v.quote.repair;
   const total = v.total.toFixed(2);
   await audit(approved ? 'QUOTE_APPROVED' : 'QUOTE_REJECTED', 'Repair', repair.id, i.userId ?? null, { version: v.version, origin: i.origin, total }, i.ip);
+
+  // Reserva de stock y, si falta algún repuesto, pasa a «pedido de repuestos». La aprobación ya quedó registrada: un fallo aquí no la deshace.
+  if (approved) {
+    await allocateApprovedVersion(v.id).catch((e) => console.error('No se pudo asignar el stock del presupuesto', v.id, e));
+  }
 
   if (repair.customer.email) {
     await sendEmail({

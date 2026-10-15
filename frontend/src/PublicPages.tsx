@@ -3,7 +3,9 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { api, apiError, type ApiError } from './api'
 import { useBusinessName } from './businessName'
 import { useEmbedded } from './embed'
+import { type DeliveryMethod } from './address'
 import { STATUS_LABEL, fmtDateTime } from './status'
+import { Loading } from './Spinner'
 
 /** Dentro de un iframe, los enlaces que salen del formulario abren en pestaña nueva (la web anfitriona no debe navegar a la app). */
 const outside = (embedded: boolean) => (embedded ? { target: '_blank', rel: 'noopener noreferrer' } : {})
@@ -14,7 +16,7 @@ export function PublicCard({ title, children }: { title: string; children: React
   return (
     <main className="card wide">
       <div className="row brandrow" style={{ marginBottom: '0.5rem' }}>
-        <img className="auth-logo" style={{ margin: 0 }} src="/logo.png" alt="" />
+        <img className="auth-logo" style={{ margin: 0 }} src="/favicon.svg" alt="" />
         <b>{name}</b>
       </div>
       <h1>{title}</h1>
@@ -23,22 +25,29 @@ export function PublicCard({ title, children }: { title: string; children: React
   )
 }
 
+/** Qué falta para que el taller reciba la herramienta, según cómo llega (RN-41). */
+function ArrivalHint({ method }: { method?: DeliveryMethod }) {
+  if (method === 'PICKUP') return <>Nos pondremos en contacto con usted para <b>acordar la recogida</b> de la herramienta en el domicilio que indicó.</>
+  if (method === 'TRANSPORT') return <>Envíe la herramienta con un <b>servicio de transporte</b>; los datos del taller le llegan por correo.</>
+  return <><b>Traiga la herramienta al taller</b> para que la recibamos y la revisemos.</>
+}
+
 // ---------- Confirmación desde el correo ----------
 
 export function PublicConfirm() {
   const token = useSearchParams()[0].get('token') ?? ''
-  const [res, setRes] = useState<{ number: string; already: boolean } | null>(null)
+  const [res, setRes] = useState<{ number: string; already: boolean; deliveryMethod?: DeliveryMethod } | null>(null)
   const [error, setError] = useState(token ? '' : 'Enlace incompleto.')
   const [busy, setBusy] = useState(false)
   const confirm = async () => {
     setBusy(true); setError('')
-    try { setRes((await api.post<{ number: string; already: boolean }>('/public/requests/confirm', { token })).data) } catch (e) { setError(apiError(e).message) } finally { setBusy(false) }
+    try { setRes((await api.post<{ number: string; already: boolean; deliveryMethod?: DeliveryMethod }>('/public/requests/confirm', { token })).data) } catch (e) { setError(apiError(e).message) } finally { setBusy(false) }
   }
   if (res) {
     return (
       <PublicCard title={res.already ? 'Solicitud ya confirmada' : 'Solicitud registrada'}>
         <p className="ok big">Su número de resguardo es <b>{res.number}</b>.</p>
-        <p>Le hemos enviado un correo con un enlace para consultar el estado. <b>Traiga la herramienta al taller</b> para que la recibamos y la revisemos.</p>
+        <p>Le hemos enviado un correo con un enlace para consultar el estado. <ArrivalHint method={res.deliveryMethod} /></p>
         <p>Si crea su cuenta con este mismo correo verá todas sus reparaciones y podrá aprobar los presupuestos: <Link to="/register">Crear cuenta</Link></p>
       </PublicCard>
     )
@@ -55,6 +64,7 @@ export function PublicConfirm() {
 // ---------- Consulta (sin cuenta) ----------
 
 type Status = {
+  deliveryMethod?: DeliveryMethod
   number: string; status: string; receivedAt: string; declaredFault: string; quoteWaiting: boolean; expiresAt: string
   tool: { type: string; brand: string; model: string }
   timeline: { status: string; at: string }[]
@@ -66,12 +76,13 @@ function StatusView({ token, embedded }: { token: string; embedded: boolean }) {
   const [error, setError] = useState('')
   useEffect(() => { api.get<Status>(`/public/status/${encodeURIComponent(token)}`).then((r) => setS(r.data)).catch((e) => setError(apiError(e).message)) }, [token])
   if (error) return <PublicCard title="Consulta"><p className="error">{error}</p><p><Link to="/consulta">Pedir un enlace nuevo</Link></p></PublicCard>
-  if (!s) return <PublicCard title="Consulta"><p>Cargando…</p></PublicCard>
+  if (!s) return <PublicCard title="Consulta"><Loading /></PublicCard>
   return (
     <PublicCard title={`Reparación ${s.number}`}>
       <p><span className="badge big">{STATUS_LABEL[s.status] ?? s.status}</span></p>
       <p>{s.tool.type} {s.tool.brand} {s.tool.model}</p>
       <p className="muted">Avería indicada: {s.declaredFault}</p>
+      {s.status === 'SOLICITADA' && <p className="callout"><ArrivalHint method={s.deliveryMethod} /></p>}
       {s.quoteWaiting && (
         <div className="callout">
           <p>Hay un <b>presupuesto esperando su respuesta</b>. Para verlo, aprobarlo o rechazarlo debe iniciar sesión con su usuario (si no tiene, cree la cuenta con este mismo correo).</p>

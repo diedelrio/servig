@@ -6,6 +6,8 @@ type Ctx = {
   loading: boolean
   login: (email: string, password: string) => Promise<void>
   logout: () => Promise<void>
+  /** Refleja en la interfaz (iniciales, cabecera) un cambio de datos de la cuenta hecho desde el perfil. */
+  updateUser: (changes: Partial<User>) => void
   can: (permission: string) => boolean
 }
 const AuthCtx = createContext<Ctx>(null!)
@@ -32,5 +34,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
   // Solo para mostrar u ocultar UI; la autorización real la hace el backend.
   const can = (permission: string) => !!user?.permissions.includes(permission)
-  return <AuthCtx.Provider value={{ user, loading, login, logout, can }}>{children}</AuthCtx.Provider>
+  const updateUser = (changes: Partial<User>) => setUser((u) => (u ? { ...u, ...changes } : u))
+  return <AuthCtx.Provider value={{ user, loading, login, logout, updateUser, can }}>{children}</AuthCtx.Provider>
 }

@@ -45,7 +45,7 @@ let rec: Staff, tec: Staff, adm: Staff;
 
 const ITEMS = [
   { type: 'LABOR', description: 'Mano de obra', quantity: 1, unitPrice: 50, taxRate: 21 },
-  { type: 'PART', description: 'Escobillas', quantity: 2, unitPrice: 10, taxRate: 21 },
+  { type: 'OTHER', description: 'Escobillas', quantity: 2, unitPrice: 10, taxRate: 21 },
 ];
 
 /** Sesión del portal de cada cliente de prueba, por reparación: el enlace del correo ya no decide, se decide con usuario (RN-35). */
@@ -55,7 +55,7 @@ const clientToken = new Map<number, string>();
 async function pending(opts: { requiresQuote?: boolean } = {}) {
   const customerEmail = uniq('cli');
   const account = await userWith('CLIENTE', customerEmail); // la cuenta existe antes: se vincula al crear la ficha (RN-09)
-  const c = await api('/api/customers', { method: 'POST', auth: rec.token, body: { name: 'Ana <Cliente>', email: customerEmail, phone: '600123456', address: 'Calle Secreta 1' } });
+  const c = await api('/api/customers', { method: 'POST', auth: rec.token, body: { name: 'Ana <Cliente>', email: customerEmail, phone: '600123456', address: { line1: 'Calle Secreta 1', postalCode: '46001', city: 'Valencia' } } });
   const t = await api('/api/tools', { method: 'POST', auth: rec.token, body: { customerId: c.json.id, type: 'Taladro', brand: 'Bosch', model: 'AP1' } });
   const r = await api('/api/repairs', { method: 'POST', auth: rec.token, body: { toolId: t.json.id, declaredFault: 'No gira', visualState: 'Ok', ...opts } });
   const id = r.json.id as number;

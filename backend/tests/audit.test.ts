@@ -228,8 +228,8 @@ describe('cobertura: el ciclo completo deja rastro de cada operación importante
     const go = (to: string, who: Staff = tec, comment?: string) => api(`/api/repairs/${id}/transition`, { method: 'POST', auth: who.token, body: { to, comment } });
     await go('EN_REVISION');
     await api(`/api/repairs/${id}/diagnosis`, { method: 'POST', auth: tec.token, body: { text: 'Diag', visibleToCustomer: true } });
-    await api(`/api/repairs/${id}/quote`, { method: 'PUT', auth: tec.token, body: { items: [{ type: 'PART', description: 'x', quantity: 1, unitPrice: 5, taxRate: 21 }] } });
-    await api(`/api/repairs/${id}/quote`, { method: 'PUT', auth: tec.token, body: { items: [{ type: 'PART', description: 'x', quantity: 2, unitPrice: 5, taxRate: 21 }] } });
+    await api(`/api/repairs/${id}/quote`, { method: 'PUT', auth: tec.token, body: { items: [{ type: 'OTHER', description: 'x', quantity: 1, unitPrice: 5, taxRate: 21 }] } });
+    await api(`/api/repairs/${id}/quote`, { method: 'PUT', auth: tec.token, body: { items: [{ type: 'OTHER', description: 'x', quantity: 2, unitPrice: 5, taxRate: 21 }] } });
     await api(`/api/repairs/${id}/quote/send`, { method: 'POST', auth: tec.token });
     await api(`/api/repairs/${id}/quote/resend-link`, { method: 'POST', auth: tec.token });
     await api(`/api/portal/repairs/${id}/quote/decision`, { method: 'POST', auth: cliToken, body: { decision: 'APPROVE' } });

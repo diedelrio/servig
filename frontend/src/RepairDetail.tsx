@@ -5,15 +5,19 @@ import { useAuth } from './auth'
 import { ORIGIN_LABEL, STATUS_LABEL, fmtDateTime } from './status'
 import type { Tool } from './ToolForm'
 import { InvoiceLink } from './invoice'
+import { DELIVERY_LABEL, type Delivery } from './address'
 import { DiagnosisPanel, QuotePanel } from './RepairPanels'
 import { SparePartsPanel } from './SparePartsPanel'
 import { RepairAudit } from './AdminPages'
+import { Loading } from './Spinner'
 
 type Att = { id: number; filename: string; mime: string; size: number; createdAt: string; visibleToCustomer?: boolean }
 export type RepairFull = {
   id: number; number: string; status: string; receivedAt: string; declaredFault: string; visualState: string
   accessories: string | null; notes: string | null; inWarranty: boolean; warrantyClaimed: boolean; requiresQuote: boolean
-  customer: { id: number; name: string; taxId: string | null; email: string | null; phone: string | null; address: string | null }
+  customer: { id: number; name: string; taxId: string | null; email: string | null; phone: string | null; addresses: { isFiscal?: boolean; line1: string; line2: string | null; postalCode: string | null; city: string | null; province: string | null }[] }
+  delivery: Delivery
+  pickupAddress: { notes?: string | null } | null
   tool: Tool
   receivedBy: { firstName: string; lastName: string } | null // nulo en las solicitudes de la web pública
   accountingReceipt: string | null
@@ -115,7 +119,7 @@ export default function RepairDetail() {
   }
 
   if (missing) return <section><h1>Reparación no encontrada</h1><Link to="/repairs">Volver</Link></section>
-  if (!r) return <p>Cargando…</p>
+  if (!r) return <Loading />
 
   return (
     <section>
@@ -126,6 +130,11 @@ export default function RepairDetail() {
       </div>
       {uploadErrors.length > 0 && <p className="error">No se pudieron subir: {uploadErrors.join('; ')}</p>}
 
+      {r.status === 'SOLICITADA' && r.delivery.method === 'PICKUP' && (
+        <p className="callout">Recogida a domicilio pendiente: <b>{r.delivery.addressText}</b>{r.pickupAddress?.notes && ` (${r.pickupAddress.notes})`}. Contactar con {r.customer.name}{r.customer.phone && ` · ${r.customer.phone}`} para acordar el día y la hora; al recoger la herramienta, registrar la recepción.</p>
+      )}
+      {r.status === 'SOLICITADA' && r.delivery.method === 'TRANSPORT' && <p className="callout">El cliente la enviará con un servicio de transporte: registrar la recepción cuando llegue.</p>}
+
       <dl className="panel details">
         <dt>Cliente</dt><dd><Link to={`/customers/${r.customer.id}`}>{r.customer.name}</Link> {r.customer.phone && `· ${r.customer.phone}`}</dd>
         <dt>Herramienta</dt><dd>{r.tool.type} {r.tool.brand} {r.tool.model} {r.tool.serialNumber && `· S/N ${r.tool.serialNumber}`}</dd>
@@ -134,6 +143,7 @@ export default function RepairDetail() {
         <dt>Avería declarada</dt><dd>{r.declaredFault}</dd>
         <dt>Estado visual</dt><dd>{r.visualState}</dd>
         <dt>Accesorios</dt><dd>{r.accessories ?? '—'}</dd>
+        <dt>Entrega</dt><dd>{DELIVERY_LABEL[r.delivery.method]}{r.delivery.addressText && ` · ${r.delivery.addressText}`}{r.pickupAddress?.notes && <small className="muted"> · {r.pickupAddress.notes}</small>}</dd>
         <dt>Garantía</dt><dd>{r.inWarranty ? 'Sí' : 'No'}{r.inWarranty && !r.requiresQuote && ' · sin presupuesto'}{r.warrantyClaimed && <> · <b>declarada por el cliente</b>{!r.inWarranty && ' (pendiente de validar con la marca)'}</>}</dd>
         <dt>Compra</dt><dd>{r.tool.purchaseDate ?? '—'} · <InvoiceLink url={`/tools/${r.tool.id}/invoice`} invoice={r.tool.invoice} /></dd>
         <dt>Observaciones</dt><dd>{r.notes ?? '—'}</dd>

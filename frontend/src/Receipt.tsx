@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api } from './api'
 import { fmtDateTime } from './status'
+import { formatAddress } from './address'
 import type { RepairFull } from './RepairDetail'
+import { Loading } from './Spinner'
 
 export type ReceiptData = {
   number: string
@@ -65,11 +67,11 @@ export default function Receipt() {
   const id = Number(useParams().id)
   const [r, setR] = useState<RepairFull | null>(null)
   useEffect(() => { api.get<RepairFull>(`/repairs/${id}`).then((x) => setR(x.data)).catch(() => {}) }, [id])
-  if (!r) return <p>Cargando…</p>
+  if (!r) return <Loading />
   return (
     <ReceiptView backTo={`/repairs/${r.id}`} data={{
       number: r.number, receivedAt: r.receivedAt, receivedBy: r.receivedBy ? `${r.receivedBy.firstName} ${r.receivedBy.lastName}` : undefined,
-      customer: { name: r.customer.name, taxId: r.customer.taxId, contact: [r.customer.phone, r.customer.email, r.customer.address].filter(Boolean).join(' · ') || '—' },
+      customer: { name: r.customer.name, taxId: r.customer.taxId, contact: [r.customer.phone, r.customer.email, formatAddress(r.customer.addresses.find((a) => a.isFiscal) ?? r.customer.addresses[0])].filter(Boolean).join(' · ') || '—' },
       tool: r.tool, declaredFault: r.declaredFault, visualState: r.visualState, accessories: r.accessories, notes: r.notes,
       inWarranty: r.inWarranty, warrantyExpiresAt: r.tool.warrantyExpiresAt, business: r.business,
     }} />

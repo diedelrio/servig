@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { getBusiness } from '../../lib/settings.js';
 import { HttpError } from '../../lib/http.js';
@@ -7,8 +8,13 @@ import { decideQuote } from '../quotes/approval.js';
 import { audit } from '../../lib/audit.js';
 import { sendEmail } from '../../lib/email.js';
 import { repairRequestedMail } from '../../lib/emailTemplates.js';
-import { createTool, listTools } from '../customers/service.js';
+import { createTool, listTools, toolView, updateCustomer, updateTool } from '../customers/service.js';
+import { listAddresses } from '../customers/addresses.js';
+import { setToolInvoice } from '../customers/invoice.js';
 import { getToolInvoice, invoiceMeta } from '../customers/invoice.js';
+import { createAddress, getOwnAddress } from '../customers/addresses.js';
+import type { AddressInput } from '../customers/schemas.js';
+import { deliveryMail, deliveryView, snapshotOf, type AddressSnapshot, type DeliveryMethod } from '../../lib/delivery.js';
 import { nextNumber } from '../repairs/service.js';
 import { transitionRepair } from '../repairs/workflow.js';
 
@@ -68,6 +74,7 @@ export async function getRepair(customerId: number, id: number) {
     id: r.id, number: r.number, status: r.status, receivedAt: r.receivedAt,
     tool: { type: r.tool.type, brand: r.tool.brand, model: r.tool.model, serialNumber: r.tool.serialNumber, purchaseDate: r.tool.purchaseDate?.toISOString().slice(0, 10) ?? null, invoice: r.tool.invoice },
     declaredFault: r.declaredFault, inWarranty: r.inWarranty, warrantyClaimed: r.warrantyClaimed,
+    delivery: deliveryView(r.deliveryMethod, r.pickupAddress),
     timeline: r.history.map((h) => ({ status: h.toStatus, at: h.createdAt })),
     diagnoses: r.diagnoses,
     quote: visible && {
@@ -117,10 +124,79 @@ export async function decide(
 
 // ---------- Pedidos nuevos del cliente ----------
 
-/** Herramientas del propio cliente (para elegir sobre cuál pide la reparación). */
+/** Herramientas del propio cliente: para elegir sobre cuál pide la reparación y para su perfil. La garantía se muestra pero no se edita (RN-02, RN-43). */
+const myToolView = (t: ReturnType<typeof toolView> & { invoice?: { filename: string; mime: string; size: number; createdAt: Date } | null }) => ({
+  id: t.id, type: t.type, brand: t.brand, model: t.model, serialNumber: t.serialNumber, description: t.description,
+  purchaseDate: t.purchaseDate, warrantyExpiresAt: t.warrantyExpiresAt, warrantyActive: t.warrantyActive, invoice: t.invoice ?? null,
+});
 export async function myTools(customerId: number) {
-  return (await listTools({ customerId })).map((t) => ({ id: t.id, type: t.type, brand: t.brand, model: t.model, serialNumber: t.serialNumber }));
+  return (await listTools({ customerId })).map(myToolView);
 }
+
+async function ownTool(customerId: number, id: number) {
+  const t = await prisma.tool.findFirst({ where: { id, customerId }, select: { id: true } });
+  if (!t) throw new HttpError(404, 'Herramienta no encontrada'); // una ajena responde igual que una inexistente
+}
+
+/** El cliente corrige los datos de SU herramienta que no afectan a reglas del taller: nº de serie, fecha de compra y descripción. */
+export async function updateMyTool(userId: number, customerId: number, id: number, input: { serialNumber?: string; purchaseDate?: string; description?: string }) {
+  await ownTool(customerId, id);
+  await updateTool(userId, id, { ...input, ...(input.purchaseDate === '' ? { purchaseDate: null } : {}) }); // '' = quitar la fecha
+  return (await myTools(customerId)).find((t) => t.id === id)!;
+}
+
+/** Factura de compra de una herramienta propia (la sube o reemplaza el cliente, o la vio subir el taller). */
+export async function setMyToolInvoice(userId: number, customerId: number, toolId: number, filename: string, data: Buffer) {
+  await ownTool(customerId, toolId);
+  return setToolInvoice(userId, toolId, filename, data);
+}
+export async function getMyToolInvoice(customerId: number, toolId: number) {
+  await ownTool(customerId, toolId);
+  return getToolInvoice(toolId);
+}
+
+// ---------- Perfil del cliente (RN-43) ----------
+
+/** Todo lo que el cliente consulta de sí mismo: cuenta, datos fiscales, domicilio fiscal y un resumen. Las notas internas del taller no salen. */
+export async function getProfile(userId: number, customerId: number) {
+  const [user, customer, addresses, tools, repairs, open] = await Promise.all([
+    prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { firstName: true, lastName: true, email: true } }),
+    prisma.customer.findUniqueOrThrow({ where: { id: customerId }, select: { name: true, taxId: true, phone: true, email: true, createdAt: true } }),
+    listAddresses(customerId),
+    prisma.tool.count({ where: { customerId } }),
+    prisma.repair.count({ where: { customerId } }),
+    prisma.repair.count({ where: { customerId, status: { notIn: ['ENTREGADO', 'CANCELADO'] } } }),
+  ]);
+  return {
+    account: user,
+    customer: { name: customer.name, taxId: customer.taxId, phone: customer.phone, email: customer.email, since: customer.createdAt },
+    fiscalAddress: addresses.find((a) => a.isFiscal) ?? null,
+    counts: { tools, repairs, openRepairs: open, addresses: addresses.length },
+  };
+}
+
+/**
+ * El cliente edita sus datos: nombre y apellidos de la cuenta, y de su ficha el nombre o razón social, el NIF/CIF y el teléfono.
+ * El email NO (es su acceso y lo que vincula la cuenta con la ficha, RN-09) ni las notas del taller.
+ */
+export async function updateProfile(userId: number, customerId: number, input: { firstName?: string; lastName?: string; name?: string; taxId?: string; phone?: string }) {
+  const { firstName, lastName, ...fiche } = input;
+  if (firstName !== undefined || lastName !== undefined) {
+    await prisma.user.update({ where: { id: userId }, data: { ...(firstName !== undefined ? { firstName } : {}), ...(lastName !== undefined ? { lastName } : {}) } });
+    await audit('PROFILE_UPDATED', 'User', userId, userId, { fields: ['firstName', 'lastName'].filter((k) => k in input) });
+  }
+  if (Object.keys(fiche).length) {
+    try {
+      await updateCustomer(userId, customerId, fiche); // audita el cambio
+    } catch (e) {
+      // Sin confirmar a quién pertenece ese número: solo que no se puede usar.
+      if (e instanceof HttpError && e.code === 'DUPLICATE_TAXID') throw new HttpError(409, 'Ese NIF/CIF ya consta en otra ficha. Si cree que es un error, contacte con el taller.', 'DUPLICATE_TAXID');
+      throw e;
+    }
+  }
+  return getProfile(userId, customerId);
+}
+
 
 /** El cliente da de alta una herramienta suya (con el catálogo o con texto libre). Siempre queda a su nombre. */
 export async function addMyTool(userId: number, customerId: number, input: Record<string, unknown>) {
@@ -132,28 +208,43 @@ export async function addMyTool(userId: number, customerId: number, input: Recor
  * Pedido de reparación hecho por el propio cliente. Entra como SOLICITADA (la herramienta aún no está en el taller) y siempre
  * requiere presupuesto: omitirlo (RN-02) solo lo decide el personal al recibirla. El taller la pasa a «Recibido» al recibir el equipo.
  */
-export async function requestRepair(userId: number, customerId: number, i: { toolId: number; declaredFault: string; notes?: string }) {
+export async function requestRepair(
+  userId: number, customerId: number,
+  i: { toolId: number; declaredFault: string; notes?: string; deliveryMethod?: DeliveryMethod; addressId?: number; address?: AddressInput },
+) {
   const tool = await prisma.tool.findFirst({ where: { id: i.toolId, customerId }, include: { customer: true } });
   if (!tool) throw new HttpError(404, 'Herramienta no encontrada'); // una ajena responde igual que una inexistente
+
+  // Cómo llega la herramienta (RN-41). En una recogida se congela una COPIA de la dirección: una guardada del cliente o una nueva
+  // (que además queda en su libreta). Una dirección ajena responde 404, igual que una inexistente.
+  const method = i.deliveryMethod ?? 'SHOP';
+  let pickup: AddressSnapshot | null = null;
+  if (method === 'PICKUP') {
+    if (i.addressId) pickup = snapshotOf(await getOwnAddress(customerId, i.addressId));
+    else if (i.address) pickup = snapshotOf(await createAddress(userId, customerId, i.address));
+    else throw new HttpError(400, 'Indique la dirección de recogida');
+  }
   const repair = await prisma.$transaction(async (tx) => {
     const r = await tx.repair.create({
       data: {
         number: await nextNumber(tx), customerId, toolId: tool.id, declaredFault: i.declaredFault,
         visualState: 'Pendiente de registrar al recibir la herramienta', notes: i.notes || null,
         status: 'SOLICITADA', inWarranty: false, requiresQuote: true, receivedById: userId,
+        deliveryMethod: method, ...(pickup ? { pickupAddress: pickup as Prisma.InputJsonObject } : {}),
       },
     });
-    await tx.repairStatusHistory.create({ data: { repairId: r.id, fromStatus: null, toStatus: 'SOLICITADA', userId, comment: 'Solicitud del cliente', origin: 'CUSTOMER_PORTAL' } });
+    const how = method === 'PICKUP' ? ' · recogida a domicilio' : method === 'TRANSPORT' ? ' · la envía por transporte' : '';
+    await tx.repairStatusHistory.create({ data: { repairId: r.id, fromStatus: null, toStatus: 'SOLICITADA', userId, comment: `Solicitud del cliente${how}`, origin: 'CUSTOMER_PORTAL' } });
     return r;
   });
-  await audit('REPAIR_REQUESTED', 'Repair', repair.id, userId, { number: repair.number, toolId: tool.id, customerId });
+  await audit('REPAIR_REQUESTED', 'Repair', repair.id, userId, { number: repair.number, toolId: tool.id, customerId, delivery: method });
   if (tool.customer.email) {
     await sendEmail({
       to: tool.customer.email, type: 'REPAIR_REQUESTED', entity: 'Repair', entityId: String(repair.id),
-      ...repairRequestedMail(tool.customer.name, { number: repair.number, tool: `${tool.brand} ${tool.model}`, fault: i.declaredFault }),
+      ...repairRequestedMail(tool.customer.name, { number: repair.number, tool: `${tool.brand} ${tool.model}`, fault: i.declaredFault, delivery: await deliveryMail(method, pickup) }),
     });
   }
-  return { id: repair.id, number: repair.number, status: repair.status };
+  return { id: repair.id, number: repair.number, status: repair.status, deliveryMethod: method };
 }
 
 /** El cliente puede retirar su solicitud mientras el taller no haya recibido la herramienta. */

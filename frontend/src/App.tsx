@@ -18,6 +18,9 @@ import CatalogsPage from './CatalogsPage'
 import Profile from './Profile'
 import CustomersPage from './CustomersPage'
 import CustomerDetail from './CustomerDetail'
+import { PriceListPage } from './PriceListPage'
+import { StockPage } from './StockPage'
+import { BrandOrdersPage } from './BrandOrdersPage'
 
 export default function App() {
   return (
@@ -41,6 +44,9 @@ export default function App() {
       <Route path="/portal/repairs/:id/receipt" element={<AppLayout role="CLIENTE"><PortalReceipt /></AppLayout>} />
       <Route path="/repairs/:id/quote/print" element={<AppLayout permission="quote:read"><QuoteDocument /></AppLayout>} />
       <Route path="/portal/repairs/:id/quote/print" element={<AppLayout role="CLIENTE"><PortalQuotePrint /></AppLayout>} />
+      <Route path="/admin/pricelist" element={<AppLayout permission="pricelist:read"><PriceListPage /></AppLayout>} />
+      <Route path="/admin/stock" element={<AppLayout permission="stock:read"><StockPage /></AppLayout>} />
+      <Route path="/admin/brand-orders" element={<AppLayout permission="brandorder:read"><BrandOrdersPage /></AppLayout>} />
       <Route path="/admin/emails" element={<AppLayout permission="emaillog:read"><AdminEmails /></AppLayout>} />
       <Route path="/config/catalogs" element={<AppLayout permission="settings:read"><CatalogsPage /></AppLayout>} />
       <Route path="/config/params" element={<AppLayout permission="settings:read"><ParamsPage /></AppLayout>} />

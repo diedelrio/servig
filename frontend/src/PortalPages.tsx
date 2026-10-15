@@ -7,13 +7,15 @@ import { QuoteDocumentView } from './QuoteDocument'
 import { ReceiptView, type ReceiptData } from './Receipt'
 import { Thumb } from './RepairDetail'
 import { InvoiceLink } from './invoice'
+import { DELIVERY_LABEL, type Delivery } from './address'
 import type { InvoiceMeta } from './invoiceApi'
 import { STATUS_LABEL, fmtDateTime } from './status'
+import { Loading } from './Spinner'
 
 export type ListRow = { id: number; number: string; status: string; receivedAt: string; active: boolean; pendingQuote: boolean; tool: { type: string; brand: string; model: string } }
 
 type Detail = {
-  id: number; number: string; status: string; receivedAt: string; declaredFault: string; inWarranty: boolean; warrantyClaimed: boolean
+  id: number; number: string; status: string; receivedAt: string; declaredFault: string; inWarranty: boolean; warrantyClaimed: boolean; delivery: Delivery
   tool: { type: string; brand: string; model: string; serialNumber: string | null; purchaseDate: string | null; invoice: InvoiceMeta | null }
   timeline: { status: string; at: string }[]
   diagnoses: { text: string; createdAt: string }[]
@@ -62,7 +64,7 @@ export function PortalHome() {
   const { user } = useAuth()
   const { rows, error } = useRepairs()
   if (error) return <section><h1>Hola, {user?.firstName}</h1><p className="error">{error}</p></section>
-  if (!rows) return <p>Cargando…</p>
+  if (!rows) return <Loading />
   const tone: Partial<Record<GroupKey, string>> = { abiertas: '', aprobar: 'warn', retirar: 'good' }
   return (
     <section>
@@ -96,7 +98,7 @@ export function PortalList() {
   const [params, setParams] = useSearchParams()
   const grupo = params.get('grupo') ?? 'todas'
   if (error) return <section><h1>Mis reparaciones</h1><p className="error">{error}</p></section>
-  if (!rows) return <p>Cargando…</p>
+  if (!rows) return <Loading />
   const shown = rows.filter((r) =>
     grupo === 'historial' ? !r.active : grupo in GROUPS ? (GROUPS[grupo as GroupKey].statuses as readonly string[]).includes(r.status) : true)
   return (
@@ -160,7 +162,7 @@ export function PortalRepair() {
   }
 
   if (missing) return <section><h1>Reparación no encontrada</h1><Link to="/portal/reparaciones">Volver</Link></section>
-  if (!d) return <p>Cargando…</p>
+  if (!d) return <Loading />
   const q = d.quote
 
   return (
@@ -172,11 +174,14 @@ export function PortalRepair() {
       </div>
       <p>{d.tool.type} {d.tool.brand} {d.tool.model}{d.tool.serialNumber && ` · N.º serie ${d.tool.serialNumber}`}</p>
       <p className="muted">Avería indicada: {d.declaredFault}</p>
+      <p className="muted">Entrega: {DELIVERY_LABEL[d.delivery.method]}{d.delivery.addressText && ` · ${d.delivery.addressText}`}</p>
       {d.tool.invoice && <p>Factura de compra{d.tool.purchaseDate && ` (${d.tool.purchaseDate})`}: <InvoiceLink url={`/portal/repairs/${d.id}/invoice`} invoice={d.tool.invoice} /></p>}
       {d.warrantyClaimed && !d.inWarranty && <p className="muted">Indicó que la herramienta está en garantía: el taller revisará la documentación y lo confirmará con la marca.</p>}
       {d.status === 'SOLICITADA' && (
         <div className="callout">
-          <p>Su solicitud está registrada. <b>Traiga la herramienta al taller</b> para que la recibamos y la revisemos; hasta entonces no se hace nada.</p>
+          {d.delivery.method === 'PICKUP' && <p>Su solicitud está registrada. <b>Pasaremos a recoger la herramienta</b> por {d.delivery.addressText}; nos pondremos en contacto con usted para acordar el día y la hora. Hasta entonces no se hace nada.</p>}
+          {d.delivery.method === 'TRANSPORT' && <p>Su solicitud está registrada. <b>Envíe la herramienta con su servicio de transporte</b> al taller (le hemos enviado los datos por correo); hasta que la recibamos no se hace nada.</p>}
+          {d.delivery.method === 'SHOP' && <p>Su solicitud está registrada. <b>Traiga la herramienta al taller</b> para que la recibamos y la revisemos; hasta entonces no se hace nada.</p>}
           {error && <p className="error">{error}</p>}
           <button className="danger" disabled={busy} onClick={cancelRequest}>Cancelar solicitud</button>
         </div>
@@ -235,7 +240,7 @@ export function PortalReceipt() {
   const id = Number(useParams().id)
   const [d, setD] = useState<Detail | null>(null)
   useEffect(() => { api.get<Detail>(`/portal/repairs/${id}`).then((r) => setD(r.data)).catch(() => {}) }, [id])
-  if (!d) return <p>Cargando…</p>
+  if (!d) return <Loading />
   return (
     <ReceiptView backTo={`/portal/repairs/${d.id}`} data={{
       number: d.number, receivedAt: d.receivedAt, customer: d.receipt.customer, tool: d.tool, declaredFault: d.declaredFault,
@@ -250,7 +255,7 @@ export function PortalQuotePrint() {
   const id = Number(useParams().id)
   const [d, setD] = useState<Detail | null>(null)
   useEffect(() => { api.get<Detail>(`/portal/repairs/${id}`).then((r) => setD(r.data)).catch(() => {}) }, [id])
-  if (!d) return <p>Cargando…</p>
+  if (!d) return <Loading />
   if (!d.quote) return <section><p>Esta reparación todavía no tiene un presupuesto disponible.</p><Link to={`/portal/repairs/${id}`}>Volver</Link></section>
   return (
     <QuoteDocumentView backTo={`/portal/repairs/${d.id}`} d={{

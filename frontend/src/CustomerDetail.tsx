@@ -3,13 +3,15 @@ import { Link, useParams } from 'react-router-dom'
 import { api, apiError, type ApiError } from './api'
 import { useAuth } from './auth'
 import { CustomerFields } from './CustomersPage'
+import { AddressBook } from './AddressBook'
 import { ToolForm, type Tool } from './ToolForm'
 import { InvoiceLink } from './invoice'
 import { uploadInvoice } from './invoiceApi'
 import { STATUS_LABEL, fmtDateTime } from './status'
+import { Loading } from './Spinner'
 
 type Customer = {
-  id: number; name: string; taxId: string | null; email: string | null; phone: string | null; address: string | null; notes: string | null
+  id: number; name: string; taxId: string | null; email: string | null; phone: string | null; notes: string | null
   createdAt: string; quotes: { repairId: number; repairNumber: string; version: number; status: string; total: string; sentAt: string | null; current: boolean }[]; documents: { id: number; repairId: number; repairNumber: string; filename: string; mime: string; size: number; createdAt: string; visibleToCustomer: boolean }[]; tools: Tool[]; repairs: { id: number; number: string; status: string; receivedAt: string; toolId: number; declaredFault: string }[]; portalUser: { email: string; status: string } | null
 }
 
@@ -57,7 +59,7 @@ export default function CustomerDetail() {
   }
 
   if (missing) return <section><h1>Cliente no encontrado</h1><Link to="/customers">Volver</Link></section>
-  if (!c) return <p>Cargando…</p>
+  if (!c) return <Loading />
 
   const toolName = (toolId: number) => {
     const t = c.tools.find((x) => x.id === toolId)
@@ -90,12 +92,14 @@ export default function CustomerDetail() {
           <dt>DNI/NIF/CIF</dt><dd>{c.taxId ?? '—'}</dd>
           <dt>Email</dt><dd>{c.email ?? '—'}</dd>
           <dt>Teléfono</dt><dd>{c.phone ?? '—'}</dd>
-          <dt>Dirección</dt><dd>{c.address ?? '—'}</dd>
           <dt>Observaciones</dt><dd>{c.notes ?? '—'}</dd>
           <dt>Alta</dt><dd>{new Date(c.createdAt).toLocaleDateString()}</dd>
           <dt>Acceso al portal</dt><dd>{c.portalUser ? `Vinculado (${c.portalUser.email})` : 'Sin cuenta vinculada'}</dd>
         </dl>
       )}
+
+      <h2>Direcciones</h2>
+      <div className="panel"><AddressBook base={`/customers/${c.id}/addresses`} canEdit={can('customer:update')} /></div>
 
       <div className="row between">
         <h2>Herramientas</h2>

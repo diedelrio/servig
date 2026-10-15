@@ -4,6 +4,7 @@ import { audit } from '../../lib/audit.js';
 import { sendEmail } from '../../lib/email.js';
 import { HttpError } from '../../lib/http.js';
 import { countPending } from '../spareparts/service.js';
+import { consumeDeliveredProducts, releaseRepairStock } from '../stock/repairStock.js';
 import { repairFinishedMail, repairReadyMail } from '../../lib/emailTemplates.js';
 
 type Actor = 'ADMIN' | 'RECEPCION' | 'TECNICO' | 'CUSTOMER' | 'SYSTEM';
@@ -44,7 +45,7 @@ export const RULES: Rule[] = [
   { from: 'PRESUPUESTO_PENDIENTE_APROBACION', to: 'PRESUPUESTO_RECHAZADO', label: 'Rechazar presupuesto', actors: ['CUSTOMER'], internal: true },
   // Corregir un presupuesto ya enviado: la versión se cancela desde la acción "retirar" (quotes), no por el endpoint genérico.
   { from: 'PRESUPUESTO_PENDIENTE_APROBACION', to: 'EN_REVISION', label: 'Retirar presupuesto para corregirlo', actors: TEC, internal: true, needsComment: true },
-  { from: 'PRESUPUESTO_APROBADO', to: 'PEDIDO_REPUESTOS_MARCA', label: 'Pedir repuestos a la marca', actors: TEC, parts: 'needPending' },
+  { from: 'PRESUPUESTO_APROBADO', to: 'PEDIDO_REPUESTOS_MARCA', label: 'Pedir repuestos a la marca', actors: [...TEC, 'SYSTEM'], parts: 'needPending' },
   { from: 'PRESUPUESTO_APROBADO', to: 'EN_REPARACION', label: 'Comenzar reparación', actors: TEC },
   { from: 'PEDIDO_REPUESTOS_MARCA', to: 'EN_REPARACION', label: 'Repuestos recibidos: comenzar reparación', actors: TEC, parts: 'noPending' },
   { from: 'PRESUPUESTO_RECHAZADO', to: 'EN_REVISION', label: 'Revisar y preparar nueva versión', actors: TEC },
@@ -119,6 +120,14 @@ export async function transitionRepair(i: TransitionInput) {
     await i.inTx?.(tx);
   });
   await audit('REPAIR_STATUS_CHANGED', 'Repair', repair.id, i.actor.userId, { from: repair.status, to: i.to, origin: i.actor.origin });
+
+  // Stock (RN-45): al cancelar se liberan las reservas; al entregar salen del stock los productos vendidos. El estado ya cambió: un fallo aquí no lo deshace.
+  try {
+    if (i.to === 'CANCELADO') await releaseRepairStock(repair.id, i.actor.userId);
+    if (i.to === 'ENTREGADO') await consumeDeliveredProducts(repair.id, i.actor.userId);
+  } catch (e) {
+    console.error('No se pudo actualizar el stock de la reparación', repair.id, e);
+  }
 
   await notifyCustomer(repair, i.to);
   return prisma.repair.findUniqueOrThrow({ where: { id: repair.id } });

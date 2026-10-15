@@ -5,6 +5,9 @@ import { sniff } from '../../lib/fileType.js';
 import { INVOICE_FORMAT_MESSAGE } from '../customers/invoice.js';
 import { limit } from '../../lib/rateLimit.js';
 import { listCatalogs } from '../catalogs/service.js';
+import { addressSchema } from '../customers/schemas.js';
+import { DELIVERY_METHODS, getShopInfo } from '../../lib/delivery.js';
+import { lookupPostalCode } from '../../lib/postalCodes.js';
 import * as s from './service.js';
 
 // Sin sesión. Límites por IP; el correo de confirmación y el de consulta tienen además su propia espera por email/reparación.
@@ -38,12 +41,16 @@ const requestSchema = z
     declaredFault: z.string().trim().min(3, 'Describa la avería').max(2000),
     notes: text(2000),
     // Garantía que declara el cliente: con ella se piden la fecha de compra y la copia de la factura. El personal la valida con la marca.
+    // Cómo llega la herramienta (RN-41): recogida a domicilio (con dirección), transporte o al taller.
+    deliveryMethod: z.enum(DELIVERY_METHODS).default('SHOP'),
+    pickupAddress: addressSchema.optional(),
     inWarranty: z.boolean().optional(),
     purchaseDate: purchaseDate.optional(),
     invoice: invoiceSchema.optional(),
     website: text(200),
   })
   .superRefine((v, ctx) => {
+    if (v.deliveryMethod === 'PICKUP' && !v.pickupAddress) ctx.addIssue({ code: 'custom', path: ['pickupAddress'], message: 'Indique la dirección de recogida' });
     if (v.inWarranty) {
       if (!v.purchaseDate) ctx.addIssue({ code: 'custom', path: ['purchaseDate'], message: 'Indique la fecha de compra' });
       if (!v.invoice) ctx.addIssue({ code: 'custom', path: ['invoice'], message: 'Adjunte la copia de la factura' });
@@ -57,6 +64,19 @@ const requestSchema = z
 publicRouter.get('/catalogs', limit(60, 15), async (_req, res) => {
   const { brands, types, models } = await listCatalogs();
   res.json({ brands: brands.map(({ id, name }) => ({ id, name })), types: types.map(({ id, name }) => ({ id, name })), models: models.map(({ id, name, brandId, toolTypeId }) => ({ id, name, brandId, toolTypeId })) });
+});
+
+// Autocompletado de direcciones: del código postal a la provincia (exacta) y a los municipios que lo usan. Sin sesión: no hay datos personales.
+publicRouter.get('/postal-codes/:code', limit(240, 15), (req, res) => {
+  const info = lookupPostalCode(String(req.params.code));
+  if (!info) return res.status(404).json({ error: 'Código postal no válido' });
+  res.setHeader('Cache-Control', 'public, max-age=86400'); // los códigos postales casi no cambian
+  res.json(info);
+});
+
+// Dónde y cómo traer la herramienta cuando no se pide recogida: dirección del taller y servicio de transporte.
+publicRouter.get('/shop', limit(60, 15), async (_req, res) => {
+  res.json(await getShopInfo());
 });
 
 publicRouter.post('/requests', limit(10, 60), validate(requestSchema), async (req, res) => {

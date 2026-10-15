@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom'
 import { api, apiError, type ApiError } from './api'
 import { useEmbedded } from './embed'
 import { INVOICE_ACCEPT } from './invoiceApi'
+import { AddressFields, ShopInfoBox } from './AddressFields'
+import { addressPayload, EMPTY_ADDRESS, useShopInfo, type AddressDraft } from './address'
 import { PublicCard } from './PublicPages'
 
 type Catalogs = {
@@ -13,7 +15,7 @@ type Catalogs = {
 
 const STEPS = ['Sus datos', 'Herramienta', '¿Qué le pasa?']
 /** Paso en el que está cada campo del API: si el servidor rechaza uno, se vuelve a ese paso. */
-const FIELD_STEP: Record<string, number> = { name: 0, email: 0, phone: 0, modelId: 1, type: 1, brand: 1, model: 1, serialNumber: 1, inWarranty: 1, purchaseDate: 1, invoice: 1, declaredFault: 2, notes: 2 }
+const FIELD_STEP: Record<string, number> = { name: 0, email: 0, phone: 0, deliveryMethod: 0, pickupAddress: 0, modelId: 1, type: 1, brand: 1, model: 1, serialNumber: 1, inWarranty: 1, purchaseDate: 1, invoice: 1, declaredFault: 2, notes: 2 }
 
 /** Tope de la factura en la web pública (lo mismo que comprueba el servidor). */
 const INVOICE_MAX = 5 * 1024 * 1024
@@ -37,6 +39,11 @@ export default function PublicRequest() {
   const [step, setStep] = useState(0)
   const [reached, setReached] = useState(0) // paso más lejano al que ya llegó: los anteriores se pueden revisitar desde la barra
   const [v, setV] = useState<Values>(EMPTY)
+  // Cómo llega la herramienta (RN-41): recogida a domicilio (con dirección) o la trae/envía el cliente.
+  const [pickup, setPickup] = useState(false)
+  const [addr, setAddr] = useState<AddressDraft>(EMPTY_ADDRESS)
+  const [selfMethod, setSelfMethod] = useState<'SHOP' | 'TRANSPORT'>('SHOP')
+  const shop = useShopInfo('/public/shop')
   const [cat, setCat] = useState<Catalogs | null>(null)
   const [brandId, setBrandId] = useState('')
   const [typeId, setTypeId] = useState('')
@@ -61,6 +68,7 @@ export default function PublicRequest() {
   const types = cat?.types.filter((t) => brandModels.some((m) => m.toolTypeId === t.id)) ?? []
   const models = brandModels.filter((m) => String(m.toolTypeId) === typeId)
   const f = error?.fields ?? {}
+  const addrErrors = Object.fromEntries(Object.entries(f).filter(([k]) => k.startsWith('pickupAddress.')).map(([k, m]) => [k.slice('pickupAddress.'.length), m]))
 
   const pickInvoice = (file: File | undefined) => {
     setInvoiceError('')
@@ -89,6 +97,8 @@ export default function PublicRequest() {
       body.purchaseDate = purchaseDate
       try { body.invoice = { filename: invoice.name, data: await toBase64(invoice) } } catch { setBusy(false); setInvoiceError('No se pudo leer el archivo; vuelva a elegirlo'); setStep(1); return }
     }
+    body.deliveryMethod = pickup ? 'PICKUP' : selfMethod
+    if (pickup) body.pickupAddress = addressPayload(addr)
     if (!free) { delete body.type; delete body.brand; delete body.model; body.modelId = Number(modelId) }
     for (const k of Object.keys(body)) if (body[k] === '') delete body[k]
     try {
@@ -96,7 +106,7 @@ export default function PublicRequest() {
     } catch (err) {
       const apiErr = apiError(err)
       setError(apiErr)
-      const bad = Object.keys(apiErr.fields).map((k) => FIELD_STEP[k]).filter((s) => s !== undefined)
+      const bad = Object.keys(apiErr.fields).map((k) => FIELD_STEP[k.split('.')[0]]).filter((s) => s !== undefined)
       if (bad.length) { focusHeading.current = true; setStep(Math.min(...bad)) }
     } finally { setBusy(false) }
   }
@@ -136,6 +146,28 @@ export default function PublicRequest() {
             <label>Nombre o razón social<input name="name" value={v.name} onChange={set('name')} required maxLength={150} autoComplete="name" aria-invalid={!!f.name} />{f.name && <small className="error">{f.name}</small>}</label>
             <label>Email<input name="email" type="email" value={v.email} onChange={set('email')} required autoComplete="email" aria-invalid={!!f.email} />{f.email && <small className="error">{f.email}</small>}</label>
             <label>Teléfono de contacto<input name="phone" type="tel" value={v.phone} onChange={set('phone')} required maxLength={40} pattern="[+\d][\d\s\(\)\.\-]{5,39}" title="Solo números (puede llevar +, espacios o guiones), al menos 6" autoComplete="tel" aria-invalid={!!f.phone} />{f.phone && <small className="error">{f.phone}</small>}</label>
+            <div className="delivery-box">
+              <label className="switch-row">
+                <input type="checkbox" role="switch" className="switch" checked={pickup} onChange={(e) => setPickup(e.target.checked)} />
+                <span><b>¿Quiere que recojamos la herramienta?</b><small>Pasamos a buscarla por el domicilio que nos indique.</small></span>
+              </label>
+              {pickup ? (
+                <>
+                  <h3>Domicilio de recogida</h3>
+                  <AddressFields value={addr} onChange={setAddr} errors={addrErrors} withLabel={false} />
+                  {f.pickupAddress && <small className="error">{f.pickupAddress}</small>}
+                </>
+              ) : (
+                <>
+                  <p className="muted">Entonces nos la hace llegar usted. ¿Cómo?</p>
+                  <div className="choice-row">
+                    <label className="radio"><input type="radio" name="self" checked={selfMethod === 'SHOP'} onChange={() => setSelfMethod('SHOP')} /> La llevaré al taller</label>
+                    <label className="radio"><input type="radio" name="self" checked={selfMethod === 'TRANSPORT'} onChange={() => setSelfMethod('TRANSPORT')} /> La enviaré con un servicio de transporte</label>
+                  </div>
+                  <ShopInfoBox shop={shop} />
+                </>
+              )}
+            </div>
           </>
         )}
 

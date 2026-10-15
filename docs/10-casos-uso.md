@@ -31,3 +31,21 @@
 **CU-15 Adjuntar la factura de compra** (RECEPCION/ADMIN): al registrar o editar una herramienta (en la recepción o en la ficha del cliente) se adjunta la factura; queda visible en la herramienta, la ficha del cliente, el detalle de la reparación y el portal del cliente dueño.
 
 **CU-16 Configurar el taller** (ADMIN): catálogos de marcas/tipos/modelos, parámetros del negocio y del sistema.
+
+**CU-17 Elegir cómo llega la herramienta** (Visitante o CLIENTE): en la web pública, el interruptor «¿Quiere que recojamos la herramienta?» del paso 1 (con domicilio) o, sin recogida, el servicio de transporte y la dirección del taller; en el portal, al pedir la reparación confirma si la recogemos en su dirección predeterminada, en otra de su libreta o en una nueva, si la envía con un transporte o si la lleva al taller.
+
+**CU-18 Recoger una herramienta a domicilio** (RECEPCION/ADMIN): ve el contador «Recogidas a domicilio por hacer» → abre el pedido → contacta con el cliente para acordar día y hora → recoge → registra la recepción (SOLICITADA → RECIBIDO).
+
+**CU-20 Autogestionar el perfil** (CLIENTE): en «Mi perfil» corrige su nombre y teléfono, completa sus datos fiscales (razón social, NIF/CIF, domicilio fiscal), administra sus direcciones, consulta sus herramientas con su garantía y factura (corrige serie y fecha de compra, adjunta la factura) y pide una reparación con la herramienta ya elegida; cambia su contraseña por correo.
+
+**CU-19 Gestionar las direcciones de un cliente** (RECEPCION/ADMIN en la ficha; CLIENTE en su perfil): agregar, editar, marcar la predeterminada y eliminar. Al escribir el código postal se completan la provincia y la localidad (o se ofrecen los municipios si el código sirve a varios).
+
+**CU-21 Actualizar la lista de precios** (ADMIN): Administración → Lista de precios → Importar desde Excel → elige Repuestos o Productos → sube el archivo → **Simular** para ver cuántos registros se crean, cambian o fallan → **Importar**. El sistema guarda antes una copia de la lista vigente, actualiza lo que cambió e inserta lo nuevo; las filas con error se listan para corregirlas.
+
+**CU-22 Presupuestar con repuestos de la lista** (TECNICO): en el presupuesto elige «+ Repuesto (lista de precios)» o «+ Producto», busca por material, nombre o EAN y lo elige; ve el PVP y el stock disponible y si faltan unidades se le avisa de que se pedirán a la marca.
+
+**CU-23 Aprobación con y sin repuestos en stock** (sistema): el cliente aprueba → se reservan los repuestos; si todo está en stock la reparación queda lista para empezar; si falta alguno pasa sola a «pedido de repuestos a la marca» y lo que falta entra en el próximo pedido.
+
+**CU-24 Pedir a la marca y recibir** (RECEPCION/ADMIN): cada día se consolida y se envía por correo un pedido por marca (o «Generar pedidos ahora»); se anota la confirmación de la marca; al llegar la mercancía «Recibir mercancía» (total o parcial) suma al stock y asigna los repuestos a las reparaciones que esperaban, que ya se pueden poner a reparar.
+
+**CU-25 Gestionar el stock** (RECEPCION/ADMIN): ingresar lo que llega, retirar, corregir tras un inventario, fijar mínimo y ubicación e inactivar lo que ya no se vende.

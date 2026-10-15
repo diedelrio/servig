@@ -119,6 +119,21 @@ El pedido de reparación público (`/solicitar`, 3 pasos: datos de contacto, her
 - El formulario no usa cookies ni sesión, así que funciona aunque el navegador bloquee las cookies de terceros. Los enlaces de los correos (confirmar solicitud, ver estado) abren la app en su propia pestaña.
 - Si la web no está en `EMBED_ORIGINS`, el navegador bloquea el iframe (error de CSP `frame-ancestors` en su consola).
 
+## Lista de precios, stock y pedidos a marcas (parámetros a completar)
+
+- **Permisos:** se aplican solos al arrancar la API (`seedRolesAndPermissions`); no hay que ejecutar nada. ADMIN importa y edita la lista; RECEPCION consulta la lista, mueve el stock y gestiona los pedidos; TECNICO consulta.
+- **Carga inicial:** Administración → Lista de precios → Importar desde Excel (repuestos con `Material, ES, PT, EN, EAN, Brand, PVP 2025, Bandprice 2026, PVP 2026`; productos con `Código, Descripción, Marca, Categoría, EAN, Coste, PVP`). Después, el stock inicial con «Inventario» en Administración → Stock.
+- **Parámetros** (Configuración → Parámetros): «El PVP de la lista incluye IVA» (`pricing.pvpIncludesTax`, por defecto 0), «Enviar a diario los pedidos a las marcas» (`orders.autoSend`, por defecto 1) y «Hora del envío diario» (`orders.sendHour`, por defecto 17, hora del servidor). En Sistema: «Copias de seguridad que se conservan» (`pricelist.backupsToKeep`, por defecto 10).
+- **Correo de cada marca:** Administración → Pedidos a marcas → Marcas. Sin él, el pedido queda en borrador con el aviso.
+- **Trabajo diario:** lo ejecuta el propio proceso de la API cada 10 minutos y se reclama en la tabla `JobRun`, así que no hace falta cron ni se duplica con varias instancias. Necesita el correo (SMTP) configurado, como el resto de avisos.
+- Las copias de la lista están en la base de datos (`PriceListBackupRow`): entran en la copia de seguridad habitual y ocupan una copia completa por importación conservada.
+
+## Recogida y entrega (parámetros a completar)
+
+En **Configuración → Parámetros** hay que rellenar, antes de abrir al público: **Dirección** del taller (grupo «Datos del taller») y **Servicio de transporte recomendado** (grupo «Recogida y entrega»). Son lo que ve el cliente cuando no pide recogida a domicilio (web pública, portal y correos). Si la dirección está vacía, los textos indican solo el servicio de transporte.
+
+**Autocompletado de direcciones:** el listado de códigos postales (`backend/src/data/postal-es.json`) viaja dentro de la imagen y se consulta en el propio servidor; no necesita red ni claves. Para actualizarlo (los códigos cambian poco): descargar y descomprimir `https://download.geonames.org/export/zip/ES.zip` y ejecutar `node scripts/build-postal-es.mjs ruta/a/ES.txt` en `backend/`; después, probar y desplegar. Licencia y atribución en `backend/src/data/POSTAL-ES-NOTICE.md`.
+
 ## Lista de comprobación antes de salir a producción
 
 - [ ] `JWT_SECRET` generado aleatoriamente, `FRONTEND_URL` en https, `TRUST_PROXY` definido, SMTP real.

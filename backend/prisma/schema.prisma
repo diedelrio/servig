@@ -142,14 +142,42 @@ model Customer {
   taxId     String?  @unique // DNI/NIF/CIF normalizado
   email     String?  @unique
   phone     String?
-  address   String?
   notes     String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  tools   Tool[]
-  users   User[] // cuentas del portal vinculadas
-  repairs Repair[]
+  tools     Tool[]
+  users     User[] // cuentas del portal vinculadas
+  repairs   Repair[]
+  addresses CustomerAddress[]
+}
+
+/// Cómo llega la herramienta al taller: la recogen en un domicilio, la envía el cliente por transporte o la lleva al local.
+enum DeliveryMethod {
+  PICKUP
+  TRANSPORT
+  SHOP
+}
+
+/// Libreta de direcciones del cliente (varias; una predeterminada). Sirve para elegir dónde recoger la herramienta.
+model CustomerAddress {
+  id         Int      @id @default(autoincrement())
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id])
+  label      String?  @db.VarChar(60) // «Casa», «Taller», «Obra Gandía»…
+  line1      String   @db.VarChar(200) // calle y número
+  line2      String?  @db.VarChar(120) // piso, puerta, escalera, nave…
+  postalCode String?  @db.VarChar(10) // opcional en la base: las direcciones migradas del texto libre antiguo no lo traen
+  city       String?  @db.VarChar(100)
+  province   String?  @db.VarChar(80)
+  notes      String?  @db.VarChar(300) // horario, persona de contacto, indicaciones para el transportista
+  isDefault  Boolean  @default(false)
+  /// Domicilio fiscal (parte de los datos fiscales del cliente): como mucho uno por cliente.
+  isFiscal   Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([customerId])
 }
 
 model Tool {
@@ -194,10 +222,15 @@ model ToolInvoice {
 
 // Catálogos administrables. nameKey = nombre en minúsculas y sin espacios repetidos, para impedir duplicados («Bosch»/«bosch»).
 model Brand {
-  id      Int         @id @default(autoincrement())
-  name    String      @db.VarChar(80)
-  nameKey String      @unique @db.VarChar(80)
-  models  ToolModel[]
+  id         Int          @id @default(autoincrement())
+  name       String       @db.VarChar(80)
+  nameKey    String       @unique @db.VarChar(80)
+  /// Correo(s) donde se envían los pedidos de repuestos a esta marca (varios separados por coma).
+  orderEmail String?      @db.VarChar(254)
+  models     ToolModel[]
+  parts      SparePart[]
+  products   Product[]
+  orders     BrandOrder[]
 }
 
 model ToolType {
@@ -249,29 +282,32 @@ model Counter {
 }
 
 model Repair {
-  id                Int          @id @default(autoincrement())
-  number            String       @unique
+  id                Int            @id @default(autoincrement())
+  number            String         @unique
   customerId        Int
-  customer          Customer     @relation(fields: [customerId], references: [id])
+  customer          Customer       @relation(fields: [customerId], references: [id])
   toolId            Int
-  tool              Tool         @relation(fields: [toolId], references: [id])
-  receivedAt        DateTime     @default(now())
+  tool              Tool           @relation(fields: [toolId], references: [id])
+  receivedAt        DateTime       @default(now())
   declaredFault     String
   visualState       String
   accessories       String?
-  inWarranty        Boolean      @default(false)
+  inWarranty        Boolean        @default(false)
   /// El cliente dice que está en garantía (pedido web); el personal la valida con la marca. No altera inWarranty ni requiresQuote.
-  warrantyClaimed   Boolean      @default(false)
-  requiresQuote     Boolean      @default(true)
+  warrantyClaimed   Boolean        @default(false)
+  requiresQuote     Boolean        @default(true)
   notes             String?
-  status            RepairStatus @default(RECIBIDO)
+  /// Cómo llega la herramienta. En PICKUP, pickupAddress es una COPIA de la dirección elegida: cambiar la libreta después no altera pedidos hechos.
+  deliveryMethod    DeliveryMethod @default(SHOP)
+  pickupAddress     Json?
+  status            RepairStatus   @default(RECIBIDO)
   // Nulo en las solicitudes hechas desde la web pública (no hay usuario del taller ni del portal).
   receivedById      Int?
-  receivedBy        User?        @relation(fields: [receivedById], references: [id])
+  receivedBy        User?          @relation(fields: [receivedById], references: [id])
   /// Nº de resguardo del sistema contable, escrito a mano por el personal para relacionar ambos sistemas.
-  accountingReceipt String?      @db.VarChar(40)
-  createdAt         DateTime     @default(now())
-  updatedAt         DateTime     @updatedAt
+  accountingReceipt String?        @db.VarChar(40)
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
 
   history     RepairStatusHistory[]
   attachments Attachment[]
@@ -331,6 +367,7 @@ enum QuoteStatus {
 enum QuoteItemType {
   LABOR
   PART
+  PRODUCT
   OTHER
 }
 
@@ -359,25 +396,27 @@ model Quote {
 }
 
 model QuoteVersion {
-  id          Int              @id @default(autoincrement())
-  quoteId     Int
-  quote       Quote            @relation(fields: [quoteId], references: [id])
-  version     Int
-  status      QuoteStatus      @default(BORRADOR)
-  notes       String?
-  subtotal    Decimal          @default(0) @db.Decimal(12, 2)
-  taxTotal    Decimal          @default(0) @db.Decimal(12, 2)
-  total       Decimal          @default(0) @db.Decimal(12, 2)
-  sentAt      DateTime?
-  validUntil  DateTime?
-  sentById    Int?
-  sentBy      User?            @relation("QuoteSentBy", fields: [sentById], references: [id])
-  createdById Int
-  createdBy   User             @relation("QuoteCreatedBy", fields: [createdById], references: [id])
-  createdAt   DateTime         @default(now())
-  items       QuoteItem[]
-  linkTokens  QuoteLinkToken[]
-  approval    QuoteApproval?
+  id               Int              @id @default(autoincrement())
+  quoteId          Int
+  quote            Quote            @relation(fields: [quoteId], references: [id])
+  version          Int
+  status           QuoteStatus      @default(BORRADOR)
+  notes            String?
+  subtotal         Decimal          @default(0) @db.Decimal(12, 2)
+  taxTotal         Decimal          @default(0) @db.Decimal(12, 2)
+  total            Decimal          @default(0) @db.Decimal(12, 2)
+  sentAt           DateTime?
+  validUntil       DateTime?
+  sentById         Int?
+  sentBy           User?            @relation("QuoteSentBy", fields: [sentById], references: [id])
+  createdById      Int
+  createdBy        User             @relation("QuoteCreatedBy", fields: [createdById], references: [id])
+  createdAt        DateTime         @default(now())
+  /// Cuándo se reservó el stock de esta versión al aprobarla (evita hacerlo dos veces).
+  stockAllocatedAt DateTime?
+  items            QuoteItem[]
+  linkTokens       QuoteLinkToken[]
+  approval         QuoteApproval?
 
   @@unique([quoteId, version])
 }
@@ -394,8 +433,18 @@ model QuoteItem {
   taxRate     Decimal       @db.Decimal(5, 2)
   lineNet     Decimal       @db.Decimal(12, 2)
   lineTax     Decimal       @db.Decimal(12, 2)
+  /// Repuesto o producto del catálogo (RN-44): el precio sale de la lista y se valida el stock. Las líneas anteriores no lo tienen.
+  sparePartId Int?
+  sparePart   SparePart?    @relation(fields: [sparePartId], references: [id])
+  productId   Int?
+  product     Product?      @relation(fields: [productId], references: [id])
+  /// Unidades de producto reservadas en stock para este presupuesto aprobado (los repuestos se reservan en RepairSparePart).
+  reservedQty Int           @default(0)
+  consumedAt  DateTime?
 
   @@index([versionId])
+  @@index([sparePartId])
+  @@index([productId])
 }
 
 enum ApprovalDecision {
@@ -442,53 +491,63 @@ enum SparePartStatus {
 
 /// Repuesto de una reparación (sin catálogo ni stock en el MVP). Coste y precio son unitarios.
 model RepairSparePart {
-  id          Int             @id @default(autoincrement())
-  repairId    Int
-  repair      Repair          @relation(fields: [repairId], references: [id])
-  code        String?
-  description String
-  supplier    String? // proveedor o marca
-  quantity    Int
-  cost        Decimal         @db.Decimal(12, 2)
-  price       Decimal         @db.Decimal(12, 2)
-  status      SparePartStatus @default(NECESARIO)
-  orderedAt   DateTime?       @db.Date
-  receivedAt  DateTime?       @db.Date
-  notes       String?
-  createdById Int
-  createdBy   User            @relation(fields: [createdById], references: [id])
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
+  id               Int             @id @default(autoincrement())
+  repairId         Int
+  repair           Repair          @relation(fields: [repairId], references: [id])
+  code             String?
+  description      String
+  supplier         String? // proveedor o marca
+  quantity         Int
+  cost             Decimal         @db.Decimal(12, 2)
+  price            Decimal         @db.Decimal(12, 2)
+  status           SparePartStatus @default(NECESARIO)
+  orderedAt        DateTime?       @db.Date
+  receivedAt       DateTime?       @db.Date
+  notes            String?
+  createdById      Int
+  createdBy        User            @relation(fields: [createdById], references: [id])
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  /// Repuesto del catálogo: su estado lo gobiernan el stock y los pedidos a la marca (RN-45).
+  sparePartId      Int?
+  sparePart        SparePart?      @relation(fields: [sparePartId], references: [id])
+  /// true = estas unidades están reservadas en el stock para esta reparación.
+  stockReserved    Boolean         @default(false)
+  brandOrderLineId Int?
+  brandOrderLine   BrandOrderLine? @relation(fields: [brandOrderLineId], references: [id])
 
   @@index([repairId])
+  @@index([sparePartId, status])
 }
 
 /// Solicitud hecha desde la web pública, pendiente de que el dueño del email la confirme. Al confirmarla se crea la reparación.
 model PublicRequest {
-  id              Int       @id @default(autoincrement())
-  email           String    @db.VarChar(254)
-  name            String    @db.VarChar(150)
-  phone           String?   @db.VarChar(40)
+  id              Int            @id @default(autoincrement())
+  email           String         @db.VarChar(254)
+  name            String         @db.VarChar(150)
+  phone           String?        @db.VarChar(40)
   modelId         Int? // modelo elegido del catálogo (si lo hubo)
-  type            String    @db.VarChar(80)
-  brand           String    @db.VarChar(80)
-  model           String    @db.VarChar(80)
-  serialNumber    String?   @db.VarChar(80)
-  inWarranty      Boolean   @default(false)
-  purchaseDate    DateTime? @db.Date
+  type            String         @db.VarChar(80)
+  brand           String         @db.VarChar(80)
+  model           String         @db.VarChar(80)
+  serialNumber    String?        @db.VarChar(80)
+  inWarranty      Boolean        @default(false)
+  purchaseDate    DateTime?      @db.Date
   // Factura adjunta (solo con garantía declarada): el archivo se guarda al aceptar la solicitud y pasa a la herramienta al confirmar.
-  invoiceFilename String?   @db.VarChar(150)
+  invoiceFilename String?        @db.VarChar(150)
   invoiceKey      String?
-  invoiceMime     String?   @db.VarChar(80)
+  invoiceMime     String?        @db.VarChar(80)
   invoiceSize     Int?
-  declaredFault   String    @db.VarChar(2000)
-  notes           String?   @db.VarChar(2000)
-  tokenHash       String    @unique
+  deliveryMethod  DeliveryMethod @default(SHOP)
+  pickupAddress   Json?
+  declaredFault   String         @db.VarChar(2000)
+  notes           String?        @db.VarChar(2000)
+  tokenHash       String         @unique
   expiresAt       DateTime
   confirmedAt     DateTime?
   repairId        Int?
-  ip              String?   @db.VarChar(64)
-  createdAt       DateTime  @default(now())
+  ip              String?        @db.VarChar(64)
+  createdAt       DateTime       @default(now())
 
   @@index([email])
 }
@@ -503,4 +562,214 @@ model RepairViewToken {
   createdAt DateTime @default(now())
 
   @@index([repairId])
+}
+
+// ───────── Lista de precios, stock y pedidos a marcas (RN-44 a RN-46) ─────────
+
+/// Repuesto vendido por el taller. La clave de la lista de precios es `material`; `price` es el PVP vigente (PVP 2026) y el que se usa en los presupuestos.
+model SparePart {
+  id        Int      @id @default(autoincrement())
+  material  String   @unique @db.VarChar(60)
+  nameEs    String   @db.VarChar(300)
+  namePt    String?  @db.VarChar(300)
+  nameEn    String?  @db.VarChar(300)
+  ean       String?  @db.VarChar(20)
+  brandId   Int?
+  brand     Brand?   @relation(fields: [brandId], references: [id])
+  /// Marca tal como viene en la lista (puede no existir aún en el catálogo de marcas).
+  brandName String   @db.VarChar(80)
+  /// PVP del año anterior (PVP 2025), solo informativo.
+  pricePrev Decimal? @db.Decimal(12, 2)
+  /// Precio de banda del año (Bandprice 2026), solo informativo.
+  bandPrice Decimal? @db.Decimal(12, 2)
+  /// PVP vigente (PVP 2026): el precio que se carga en los presupuestos.
+  price     Decimal? @db.Decimal(12, 2)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  stock       SparePartStock?
+  movements   StockMovement[]
+  quoteItems  QuoteItem[]
+  repairParts RepairSparePart[]
+  orderLines  BrandOrderLine[]
+
+  @@index([brandId])
+  @@index([ean])
+  @@index([active])
+}
+
+/// Producto que vende el taller (distinto de los repuestos). La clave de su lista de precios es `code`.
+model Product {
+  id        Int      @id @default(autoincrement())
+  code      String   @unique @db.VarChar(60)
+  name      String   @db.VarChar(300)
+  ean       String?  @db.VarChar(20)
+  brandId   Int?
+  brand     Brand?   @relation(fields: [brandId], references: [id])
+  brandName String   @db.VarChar(80)
+  category  String?  @db.VarChar(80)
+  cost      Decimal? @db.Decimal(12, 2)
+  /// PVP vigente: el precio que se carga en los presupuestos.
+  price     Decimal? @db.Decimal(12, 2)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  stock      ProductStock?
+  movements  StockMovement[]
+  quoteItems QuoteItem[]
+
+  @@index([brandId])
+  @@index([ean])
+  @@index([active])
+}
+
+/// Existencias de un repuesto. disponible = onHand − reserved. Hay una restricción en la base: 0 ≤ reserved ≤ onHand.
+model SparePartStock {
+  id          Int       @id @default(autoincrement())
+  sparePartId Int       @unique
+  sparePart   SparePart @relation(fields: [sparePartId], references: [id])
+  onHand      Int       @default(0)
+  reserved    Int       @default(0)
+  minimum     Int       @default(0)
+  location    String?   @db.VarChar(60)
+  updatedAt   DateTime  @updatedAt
+}
+
+model ProductStock {
+  id        Int      @id @default(autoincrement())
+  productId Int      @unique
+  product   Product  @relation(fields: [productId], references: [id])
+  onHand    Int      @default(0)
+  reserved  Int      @default(0)
+  minimum   Int      @default(0)
+  location  String?  @db.VarChar(60)
+  updatedAt DateTime @updatedAt
+}
+
+/// Cada cambio de existencias queda anotado: entradas, salidas, inventarios, recepciones de pedidos y consumos.
+enum StockMovementKind {
+  ENTRADA
+  SALIDA
+  AJUSTE
+  RECEPCION_PEDIDO
+  CONSUMO
+}
+
+model StockMovement {
+  id           Int               @id @default(autoincrement())
+  sparePartId  Int?
+  sparePart    SparePart?        @relation(fields: [sparePartId], references: [id])
+  productId    Int?
+  product      Product?          @relation(fields: [productId], references: [id])
+  kind         StockMovementKind
+  /// Variación de las existencias (negativa en salidas y consumos).
+  quantity     Int
+  balanceAfter Int
+  reason       String?           @db.VarChar(300)
+  userId       Int?
+  repairId     Int?
+  brandOrderId Int?
+  createdAt    DateTime          @default(now())
+
+  @@index([sparePartId, createdAt])
+  @@index([productId, createdAt])
+}
+
+enum PriceListKind {
+  PARTS
+  PRODUCTS
+}
+
+/// Una importación de lista de precios aplicada. Antes de tocar nada se guarda copia de la lista vigente en PriceListBackupRow.
+model PriceListImport {
+  id             Int           @id @default(autoincrement())
+  kind           PriceListKind
+  filename       String        @db.VarChar(200)
+  userId         Int?
+  createdAt      DateTime      @default(now())
+  rowsRead       Int           @default(0)
+  created        Int           @default(0)
+  updated        Int           @default(0)
+  unchanged      Int           @default(0)
+  skipped        Int           @default(0)
+  deactivated    Int           @default(0)
+  /// Primeros errores de fila (fila y motivo).
+  errors         Json?
+  /// Filas de la lista vigente que se copiaron antes de importar.
+  backupRows     Int           @default(0)
+  /// Cuándo se borró la copia por antigüedad (el registro de la importación se conserva).
+  backupPurgedAt DateTime?
+
+  backup PriceListBackupRow[]
+
+  @@index([kind, createdAt])
+}
+
+model PriceListBackupRow {
+  id       Int             @id @default(autoincrement())
+  importId Int
+  import   PriceListImport @relation(fields: [importId], references: [id], onDelete: Cascade)
+  /// Clave de la fila (material o código).
+  key      String          @db.VarChar(60)
+  /// La fila completa tal como estaba.
+  data     Json
+
+  @@index([importId])
+}
+
+enum BrandOrderStatus {
+  BORRADOR
+  ENVIADO
+  CONFIRMADO
+  RECIBIDO_PARCIAL
+  RECIBIDO
+  CANCELADO
+}
+
+/// Pedido consolidado de repuestos a una marca (RN-46).
+model BrandOrder {
+  id             Int              @id @default(autoincrement())
+  number         String           @unique
+  brandId        Int
+  brand          Brand            @relation(fields: [brandId], references: [id])
+  status         BrandOrderStatus @default(BORRADOR)
+  notes          String?          @db.VarChar(1000)
+  /// Nº de pedido o de confirmación que nos da la marca.
+  brandReference String?          @db.VarChar(80)
+  expectedAt     DateTime?        @db.Date
+  sentAt         DateTime?
+  sentTo         String?          @db.VarChar(254)
+  /// Último motivo por el que no se pudo enviar (sin correo de la marca, fallo del correo…).
+  sendError      String?          @db.VarChar(300)
+  createdById    Int?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  lines BrandOrderLine[]
+
+  @@index([brandId, status])
+  @@index([status])
+}
+
+model BrandOrderLine {
+  id          Int               @id @default(autoincrement())
+  orderId     Int
+  order       BrandOrder        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  sparePartId Int
+  sparePart   SparePart         @relation(fields: [sparePartId], references: [id])
+  quantity    Int
+  receivedQty Int               @default(0)
+  notes       String?           @db.VarChar(300)
+  /// Repuestos de reparaciones que esta línea va a cubrir.
+  repairParts RepairSparePart[]
+
+  @@unique([orderId, sparePartId])
+}
+
+/// Última ejecución de un trabajo programado (p. ej. la consolidación diaria de pedidos).
+model JobRun {
+  name      String   @id @db.VarChar(60)
+  lastRunAt DateTime
 }

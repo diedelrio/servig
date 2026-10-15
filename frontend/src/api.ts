@@ -1,4 +1,14 @@
 import axios, { AxiosError } from 'axios'
+import { beginActivity, endActivity } from './activity'
+
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /** No activa el spinner global: para consultas en segundo plano (autocompletado, sondeos, búsqueda al escribir). */
+    silent?: boolean
+    /** Interno: id de la actividad que representa esta petición (se conserva en los reintentos). */
+    _activityId?: number
+  }
+}
 
 export type User = { id: number; email: string; firstName: string; lastName: string; role: string; permissions: string[]; customerId: number | null }
 
@@ -16,7 +26,7 @@ api.interceptors.request.use((cfg) => {
 type Session = { accessToken: string; user: User }
 let refreshing: Promise<Session> | null = null
 export const refreshSession = () =>
-  (refreshing ??= api.post<Session>('/auth/refresh').then((r) => {
+  (refreshing ??= api.post<Session>('/auth/refresh', undefined, { silent: true }).then((r) => {
     setAccessToken(r.data.accessToken)
     return r.data
   }).finally(() => { refreshing = null }))
@@ -32,6 +42,18 @@ api.interceptors.response.use(undefined, async (err: AxiosError) => {
   }
   return Promise.reject(err)
 })
+
+// Actividad de red → spinner global (Spinner.tsx). Cada petición cuenta una sola vez aunque el interceptor de arriba la reintente tras
+// renovar la sesión (el id viaja en la configuración) y se cierra siempre, con éxito o con error. Cerrar dos veces no hace nada.
+api.interceptors.request.use((cfg) => {
+  if (!cfg.silent && cfg._activityId === undefined) cfg._activityId = beginActivity(/^(get|head)$/i.test(cfg.method ?? 'get') ? 'read' : 'write')
+  return cfg
+})
+const finish = (cfg?: { _activityId?: number }) => { if (cfg?._activityId !== undefined) endActivity(cfg._activityId) }
+api.interceptors.response.use(
+  (res) => { finish(res.config); return res },
+  (err: AxiosError) => { finish(err.config); return Promise.reject(err) },
+)
 
 export type ApiError = { message: string; code?: string; fields: Record<string, string> }
 export function apiError(e: unknown): ApiError {

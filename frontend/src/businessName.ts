@@ -13,7 +13,7 @@ export function useBusinessName() {
   useEffect(() => {
     const load = () => {
       if (cached) return setName(cached)
-      api.get<{ name: string }>('/business').then((r) => { cached = r.data.name; setName(r.data.name) }).catch(() => {})
+      api.get<{ name: string }>('/business', { silent: true }).then((r) => { cached = r.data.name; setName(r.data.name) }).catch(() => {})
     }
     load()
     window.addEventListener(EVENT, load)

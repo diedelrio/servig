@@ -1,10 +1,11 @@
 import express, { Router } from 'express';
 import { sendAttachment } from '../../lib/download.js';
 import { getToolInvoice, setToolInvoice } from './invoice.js';
+import { createAddress, deleteAddress, listAddresses, updateAddress } from './addresses.js';
 import { HttpError, validate } from '../../lib/http.js';
 import { requireAuth, requirePermission } from '../../middleware/auth.js';
 import * as s from './service.js';
-import { createCustomerSchema, createToolSchema, updateCustomerSchema, updateToolSchema } from './schemas.js';
+import { addressUpdateSchema, addressWriteSchema, createCustomerSchema, createToolSchema, updateCustomerSchema, updateToolSchema } from './schemas.js';
 
 const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
 const id = (v: unknown) => Number(v);
@@ -23,6 +24,21 @@ customersRouter.post('/', requirePermission('customer:create'), validate(createC
 });
 customersRouter.patch('/:id', requirePermission('customer:update'), validate(updateCustomerSchema), async (req, res) => {
   res.json(await s.updateCustomer(req.user!.id, id(req.params.id), req.body));
+});
+
+// Libreta de direcciones del cliente (RN-42).
+customersRouter.get('/:id/addresses', requirePermission('customer:read'), async (req, res) => {
+  res.json(await listAddresses(id(req.params.id)));
+});
+customersRouter.post('/:id/addresses', requirePermission('customer:update'), validate(addressWriteSchema), async (req, res) => {
+  res.status(201).json(await createAddress(req.user!.id, id(req.params.id), req.body));
+});
+customersRouter.patch('/:id/addresses/:addrId', requirePermission('customer:update'), validate(addressUpdateSchema), async (req, res) => {
+  res.json(await updateAddress(req.user!.id, id(req.params.id), id(req.params.addrId), req.body));
+});
+customersRouter.delete('/:id/addresses/:addrId', requirePermission('customer:update'), async (req, res) => {
+  await deleteAddress(req.user!.id, id(req.params.id), id(req.params.addrId));
+  res.status(204).end();
 });
 
 export const toolsRouter = Router();

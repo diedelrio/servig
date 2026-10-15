@@ -107,7 +107,21 @@ async function resetDemo() {
   await prisma.toolInvoice.deleteMany({ where: { toolId: { in: tIds } } });
   await prisma.tool.deleteMany({ where: { id: { in: tIds } } });
   await prisma.user.updateMany({ where: { customerId: { in: cIds } }, data: { customerId: null } });
+  await prisma.customerAddress.deleteMany({ where: { customerId: { in: cIds } } });
   await prisma.customer.deleteMany({ where: { id: { in: cIds } } });
+
+  // Catálogo demo (lista de precios, stock y pedidos a marcas): se reconoce por el prefijo DEMO- de su clave.
+  const demoParts = (await prisma.sparePart.findMany({ where: { material: { startsWith: 'DEMO-' } }, select: { id: true } })).map((p) => p.id);
+  const demoProducts = (await prisma.product.findMany({ where: { code: { startsWith: 'DEMO-' } }, select: { id: true } })).map((p) => p.id);
+  await prisma.repairSparePart.updateMany({ where: { sparePartId: { in: demoParts } }, data: { sparePartId: null, brandOrderLineId: null } });
+  await prisma.brandOrder.deleteMany({ where: { number: { startsWith: 'PM-DEMO' } } });
+  await prisma.quoteItem.updateMany({ where: { OR: [{ sparePartId: { in: demoParts } }, { productId: { in: demoProducts } }] }, data: { sparePartId: null, productId: null } });
+  await prisma.stockMovement.deleteMany({ where: { OR: [{ sparePartId: { in: demoParts } }, { productId: { in: demoProducts } }] } });
+  await prisma.sparePartStock.deleteMany({ where: { sparePartId: { in: demoParts } } });
+  await prisma.productStock.deleteMany({ where: { productId: { in: demoProducts } } });
+  await prisma.sparePart.deleteMany({ where: { id: { in: demoParts } } });
+  await prisma.product.deleteMany({ where: { id: { in: demoProducts } } });
+  await prisma.priceListImport.deleteMany({ where: { filename: 'demo' } });
 
   const byUser = { userId: { in: uIds } };
   await prisma.emailVerificationToken.deleteMany({ where: byUser });
@@ -118,6 +132,63 @@ async function resetDemo() {
   await prisma.user.deleteMany({ where: { id: { in: uIds } } });
   for (const f of files) await storage.remove(f.storageKey).catch(() => {});
   console.log(`Datos demo anteriores borrados (${customers.length} clientes, ${rIds.length} reparaciones, ${uIds.length} usuarios).`);
+}
+
+// ---------- lista de precios, stock y pedidos a marcas ----------
+
+const DEMO_PARTS: [material: string, brand: string, es: string, price: number, stock: number, minimum: number][] = [
+  ['DEMO-BOS-1607000A2P', 'Bosch', 'Juego de escobillas de carbón GWS', 6.9, 12, 4],
+  ['DEMO-BOS-1619P08583', 'Bosch', 'Interruptor GSB 13 RE', 14.5, 3, 2],
+  ['DEMO-BOS-1600A0095F', 'Bosch', 'Portaescobillas GSR 12V', 9.8, 0, 2],
+  ['DEMO-BOS-2609199340', 'Bosch', 'Mandril autoajustable 13 mm', 28.5, 5, 2],
+  ['DEMO-MAK-193061-5', 'Makita', 'Escobillas de carbón CB-440', 4.2, 20, 6],
+  ['DEMO-MAK-651201-9', 'Makita', 'Interruptor HP457D', 18.9, 2, 2],
+  ['DEMO-MAK-125368-6', 'Makita', 'Engranaje cónico GA5030', 22.9, 0, 1],
+  ['DEMO-DEW-N413054', 'DeWalt', 'Interruptor DCD791', 21.4, 4, 2],
+  ['DEMO-DEW-N435700', 'DeWalt', 'Caja de engranajes DWE4157', 49.9, 1, 1],
+  ['DEMO-HIL-2034991', 'Hilti', 'Caja de engranajes SF 6H-A22', 96, 0, 1],
+  ['DEMO-HIL-2188573', 'Hilti', 'Batería B 22 3.0 Ah', 79, 2, 1],
+  ['DEMO-HIL-2060443', 'Hilti', 'Juego de juntas y retenes TE 6-A22', 24.8, 6, 2],
+];
+const DEMO_PRODUCTS: [code: string, brand: string, name: string, category: string, cost: number, price: number, stock: number][] = [
+  ['DEMO-ACC-0001', 'Bosch', 'Broca SDS-plus 8×160 mm', 'Accesorios', 3.1, 6.5, 25],
+  ['DEMO-ACC-0002', 'Makita', 'Disco de corte metal 125 mm (pack 10)', 'Accesorios', 6.8, 14.9, 8],
+  ['DEMO-BAT-0001', 'DeWalt', 'Batería 18 V 5 Ah', 'Baterías', 54, 89, 3],
+  ['DEMO-MAL-0001', 'Hilti', 'Maletín de transporte universal', 'Accesorios', 12, 24.5, 0],
+  ['DEMO-CAR-0001', 'Bosch', 'Cargador rápido 18 V', 'Baterías', 22, 39.9, 4],
+];
+
+/** Lista de precios, existencias y dos pedidos a marcas de ejemplo (uno enviado y uno por recibir). Idempotente. */
+async function seedPriceList(createdById: number) {
+  if (await prisma.sparePart.findFirst({ where: { material: { startsWith: 'DEMO-' } } })) return;
+  const brandOf = async (name: string) => (await prisma.brand.upsert({ where: { nameKey: keyOf(name) }, update: {}, create: { name, nameKey: keyOf(name) } }));
+  for (const name of ['Bosch', 'Makita', 'DeWalt', 'Hilti']) {
+    const b = await brandOf(name);
+    if (!b.orderEmail) await prisma.brand.update({ where: { id: b.id }, data: { orderEmail: `pedidos.${name.toLowerCase()}${DOMAIN}` } });
+  }
+  for (const [material, brand, nameEs, price, stock, minimum] of DEMO_PARTS) {
+    const b = await brandOf(brand);
+    const p = await prisma.sparePart.create({
+      data: { material, nameEs, brandName: b.name, brandId: b.id, price: price.toFixed(2), pricePrev: (price * 0.95).toFixed(2), bandPrice: (price * 0.8).toFixed(2), stock: { create: { onHand: stock, minimum } } },
+    });
+    if (stock > 0) await prisma.stockMovement.create({ data: { sparePartId: p.id, kind: 'ENTRADA', quantity: stock, balanceAfter: stock, reason: 'Stock inicial (demo)', userId: createdById } });
+  }
+  for (const [code, brand, name, category, cost, price, stock] of DEMO_PRODUCTS) {
+    const b = await brandOf(brand);
+    const p = await prisma.product.create({ data: { code, name, category, brandName: b.name, brandId: b.id, cost: cost.toFixed(2), price: price.toFixed(2), stock: { create: { onHand: stock, minimum: 2 } } } });
+    if (stock > 0) await prisma.stockMovement.create({ data: { productId: p.id, kind: 'ENTRADA', quantity: stock, balanceAfter: stock, reason: 'Stock inicial (demo)', userId: createdById } });
+  }
+
+  // Pedido enviado a Hilti por la caja de engranajes que espera la reparación demo, y un borrador de reposición para Bosch.
+  const gearbox = await prisma.sparePart.findUniqueOrThrow({ where: { material: 'DEMO-HIL-2034991' } });
+  const hilti = await brandOf('Hilti'), bosch = await brandOf('Bosch');
+  const sent = await prisma.brandOrder.create({
+    data: { number: 'PM-DEMO-0001', brandId: hilti.id, status: 'ENVIADO', sentAt: ago(10), sentTo: hilti.orderEmail ?? 'pedidos.hilti' + DOMAIN, brandReference: 'HIL-SO-48213', expectedAt: dateOnly(ahead(3)), createdById, lines: { create: { sparePartId: gearbox.id, quantity: 1 } } },
+    include: { lines: true },
+  });
+  await prisma.repairSparePart.updateMany({ where: { code: 'HL-2034991', status: 'PEDIDO_A_MARCA' }, data: { sparePartId: gearbox.id, brandOrderLineId: sent.lines[0].id } });
+  const holder = await prisma.sparePart.findUniqueOrThrow({ where: { material: 'DEMO-BOS-1600A0095F' } });
+  await prisma.brandOrder.create({ data: { number: 'PM-DEMO-0002', brandId: bosch.id, status: 'BORRADOR', notes: 'Reposición de stock', createdById, lines: { create: { sparePartId: holder.id, quantity: 4 } } } });
 }
 
 // ---------- catálogo ----------
@@ -166,16 +237,19 @@ type Scenario = {
   parts?: Part[]
   photo?: { visible: boolean; name: string; color: [number, number, number] }
   web?: boolean // pedido desde la web pública: sin usuario ni cuenta
+  /** Cómo llega la herramienta (por defecto, al taller). `addr` = posición de la dirección en la libreta del cliente. */
+  delivery?: { method: 'PICKUP' | 'TRANSPORT' | 'SHOP'; addr?: number }
 }
 
 const SCENARIOS: Scenario[] = [
   { // 1. Pedido del cliente desde el portal: la herramienta aún no llegó
     customer: 'juan', tool: 'juan-bosch-gsb', fault: 'Pierde potencia y se calienta al taladrar hormigón.', visual: 'Pendiente de registrar al recibir la herramienta',
+    delivery: { method: 'PICKUP', addr: 1 }, // que la recojan en la obra de Cullera
     steps: [['SOLICITADA', 1, 'cli', 'Solicitud desde el portal']],
   },
   { // 2. Pedido desde la web pública con garantía declarada y factura
     customer: 'sergio', tool: 'sergio-hilti-te6', fault: 'No percute; solo gira. Compré el martillo hace 5 meses.', visual: 'Pendiente de registrar al recibir la herramienta',
-    warrantyClaimed: true, web: true,
+    warrantyClaimed: true, web: true, delivery: { method: 'PICKUP', addr: 0 },
     steps: [['SOLICITADA', 3, 'sys', 'Solicitud desde la web pública · garantía declarada por el cliente (pendiente de validar)']],
   },
   { // 3. Recién recibida
@@ -247,20 +321,21 @@ const SCENARIOS: Scenario[] = [
   },
   { // 15. Pedido web SOLICITADA sin garantía (otro cliente sin cuenta)
     customer: 'pilar', tool: 'pilar-metabo-bs', fault: 'No gira hacia atrás.', visual: 'Pendiente de registrar al recibir la herramienta',
-    web: true,
+    web: true, delivery: { method: 'TRANSPORT' },
     steps: [['SOLICITADA', 0, 'sys', 'Solicitud desde la web pública']],
   },
 ];
 
 // ---------- clientes y herramientas ----------
 
-type CustomerSeed = { key: string; name: string; taxId: string; slug: string; phone: string; address: string; account?: { first: string; last: string; slug: string } }
+type AddressSeed = { label: string; line1: string; line2?: string; postalCode: string; city: string; province?: string; notes?: string }
+type CustomerSeed = { key: string; name: string; taxId: string; slug: string; phone: string; addresses: AddressSeed[]; account?: { first: string; last: string; slug: string } }
 const CUSTOMERS: CustomerSeed[] = [
-  { key: 'juan', name: 'Juan Pérez Soler', taxId: '52345678Z', slug: 'juan.perez', phone: '600 111 222', address: 'C/ Colón 12, 46004 Valencia', account: { first: 'Juan', last: 'Pérez', slug: 'cliente.demo' } },
-  { key: 'martinez', name: 'Talleres Martínez S.L.', taxId: 'B46123457', slug: 'talleres.martinez', phone: '961 234 567', address: 'Pol. Ind. Fuente del Jarro, nave 8, Paterna', account: { first: 'Rosa', last: 'Martínez', slug: 'martinez' } },
-  { key: 'levante', name: 'Construcciones Levante S.L.', taxId: 'B46987654', slug: 'compras.levante', phone: '963 456 789', address: 'Av. del Puerto 120, 46023 Valencia' },
-  { key: 'sergio', name: 'Sergio Navarro Ibáñez', taxId: '73456789K', slug: 'sergio.navarro', phone: '622 333 444', address: 'C/ Mayor 5, Sagunto' },
-  { key: 'pilar', name: 'Pilar Domingo Alcalá', taxId: '29876543R', slug: 'pilar.domingo', phone: '655 777 888', address: 'C/ San Vicente 88, Valencia' },
+  { key: 'juan', name: 'Juan Pérez Soler', taxId: '52345678Z', slug: 'juan.perez', phone: '600 111 222', addresses: [{ label: 'Casa', line1: 'C/ Colón 12', line2: '3.º B', postalCode: '46004', city: 'Valencia', province: 'Valencia', notes: 'Avisar al portero; mejor por las tardes' }, { label: 'Obra Cullera', line1: 'Av. del Mar 45', postalCode: '46400', city: 'Cullera', province: 'Valencia', notes: 'Preguntar por Vicente (capataz)' }], account: { first: 'Juan', last: 'Pérez', slug: 'cliente.demo' } },
+  { key: 'martinez', name: 'Talleres Martínez S.L.', taxId: 'B46123457', slug: 'talleres.martinez', phone: '961 234 567', addresses: [{ label: 'Taller', line1: 'Pol. Ind. Fuente del Jarro, nave 8', postalCode: '46988', city: 'Paterna', province: 'Valencia', notes: 'Horario de 8:00 a 14:00' }], account: { first: 'Rosa', last: 'Martínez', slug: 'martinez' } },
+  { key: 'levante', name: 'Construcciones Levante S.L.', taxId: 'B46987654', slug: 'compras.levante', phone: '963 456 789', addresses: [{ label: 'Oficina', line1: 'Av. del Puerto 120', line2: 'Planta 2', postalCode: '46023', city: 'Valencia', province: 'Valencia' }, { label: 'Obra Sagunto', line1: 'C/ Camí Reial 3', postalCode: '46500', city: 'Sagunto', province: 'Valencia' }] },
+  { key: 'sergio', name: 'Sergio Navarro Ibáñez', taxId: '73456789K', slug: 'sergio.navarro', phone: '622 333 444', addresses: [{ label: 'Casa', line1: 'C/ Mayor 5', postalCode: '46500', city: 'Sagunto', province: 'Valencia' }] },
+  { key: 'pilar', name: 'Pilar Domingo Alcalá', taxId: '29876543R', slug: 'pilar.domingo', phone: '655 777 888', addresses: [{ label: 'Casa', line1: 'C/ San Vicente 88', line2: '1.º A', postalCode: '46007', city: 'Valencia', province: 'Valencia' }] },
 ];
 
 type ToolSeed = { key: string; customer: string; brand: string; model: string; type: string; serial: string; purchasedDaysAgo: number; warrantyMonths?: number; invoice?: 'pdf' | 'png' }
@@ -309,11 +384,13 @@ async function main() {
 
   const catalog = await seedCatalog();
 
-  const customers = new Map<string, { id: number; accountId?: number }>();
+  const customers = new Map<string, { id: number; accountId?: number; addresses: AddressSeed[] }>();
   for (const c of CUSTOMERS) {
-    const row = await prisma.customer.create({ data: { name: c.name, taxId: c.taxId, email: email(c.slug), phone: c.phone, address: c.address } });
+    const row = await prisma.customer.create({
+      data: { name: c.name, taxId: c.taxId, email: email(c.slug), phone: c.phone, addresses: { create: c.addresses.map((a, i) => ({ ...a, isDefault: i === 0 })) } },
+    });
     const account = c.account ? await mkUser(c.account.slug, c.account.first, c.account.last, 'CLIENTE', clientHash, row.id) : undefined;
-    customers.set(c.key, { id: row.id, accountId: account?.id });
+    customers.set(c.key, { id: row.id, accountId: account?.id, addresses: c.addresses });
   }
 
   const tools = new Map<string, { id: number; customerId: number }>();
@@ -352,6 +429,8 @@ async function main() {
           accessories: s.accessories ?? null, notes: s.notes ?? null, inWarranty: !!s.inWarranty, warrantyClaimed: !!s.warrantyClaimed,
           requiresQuote: s.requiresQuote ?? true, accountingReceipt: s.accountingReceipt ?? null, status: s.steps.at(-1)![0],
           receivedById: requested ? (s.web ? null : cust.accountId ?? null) : rec.id,
+          deliveryMethod: s.delivery?.method ?? 'SHOP',
+          ...(s.delivery?.method === 'PICKUP' ? { pickupAddress: { ...cust.addresses[s.delivery.addr ?? 0] } } : {}),
         },
       });
       let from: RepairStatus | null = null;
@@ -401,6 +480,8 @@ async function main() {
     }
     await prisma.auditLog.create({ data: { action: requested ? 'REPAIR_REQUESTED' : 'REPAIR_CREATED', entity: 'Repair', entityId: String(repair.id), userId: requested ? null : rec.id, data: { number: repair.number, demo: true } } });
   }
+
+  await seedPriceList(tec.id);
 
   console.log(`
 Datos demo creados: 4 usuarios de personal, ${CUSTOMERS.length} clientes (2 con cuenta del portal), ${TOOLS.length} herramientas (${invoices} con factura), ${repairs} reparaciones en todos los estados.

@@ -45,6 +45,15 @@ El recorrido integrado está en `backend/tests/acceptance.test.ts` (un relato de
 | Solo `/solicitar` y `/consulta` se pueden incrustar en un iframe, y solo desde los orígenes autorizados (RN-39) | `security` |
 | La consulta sin cuenta no revela qué reparaciones existen (RN-37) | `public` |
 | Resguardo contable: se guarda, se busca y se audita (RN-38) | `public` |
+| La recogida exige la dirección completa; el pedido guarda una copia que no cambia al editar o borrar la libreta; una dirección ajena responde 404; la consulta sin cuenta no muestra la dirección (RN-41) | `requests`, `public` |
+| Sin recogida, el correo y las pantallas indican el servicio de transporte y la dirección del taller, o dónde traerla (RN-41) | `requests`, `public` |
+| Varias direcciones por cliente, una sola predeterminada, relevo al borrarla, permisos y aislamiento (RN-42) | `customers`, `requests` |
+| Perfil del cliente: ve y edita sus datos; el NIF/NIE/CIF se valida con su control, vacío lo quita y repetido da 409 sin revelar de quién; no cambia email, notas, marca ni garantía; domicilio fiscal único; herramienta ajena 404; factura propia que ve el taller (RN-43) | `profile` |
+| El código postal da la provincia exacta (52 provincias), los municipios del listado y un 404 limpio si no es español; el listado es coherente (RN-42) | `postal` |
 | Catálogos y parámetros editables, con validación y auditoría (RN-30 a RN-32) | `catalogs`, `config` |
+| Importar la lista: toma «PVP 2026», guarda copia antes, actualiza lo que cambia, inserta lo nuevo, no toca lo igual, informa filas con error, simula sin cambiar nada, acepta xlsx y csv, rechaza otro formato y permisos (RN-44) | `pricelist` |
+| Stock: entradas, salidas, inventario, reservas concurrentes sin duplicar unidades, restricciones de la base, asignación por orden al entrar stock, liberación al bajar por inventario, inactivar (RN-45) | `stock` |
+| Presupuesto con la lista: precio y descripción del servidor, producto sin stock bloquea, repuesto sin stock avisa, IVA incluido en el PVP, aprobación que reserva y pasa sola a «pedido de repuestos», instalar/cancelar/entregar, cancelar libera, agregar a mano (RN-44, RN-45) | `catalogQuote` |
+| Pedidos a marcas: consolidación por marca idempotente, envío (sin correo, fallo, reenvío), seguimiento, recepción parcial y total que cubre reparaciones, cancelaciones que ajustan el borrador, trabajo diario una vez al día y permisos (RN-46) | `brandOrders` |
 
 **Pendiente de verificación manual (no automatizable aquí):** el aspecto y el comportamiento de las pantallas en un móvil real y en distintos navegadores, la impresión/«Guardar como PDF» del resguardo y del presupuesto, y el formulario incrustado en la web real del taller (con `EMBED_ORIGINS` del dominio definitivo). El recorrido de punta a punta del pedido web con garantía y factura se comprobó en Chrome (iframe de 602 × 644 y móvil de 360 px).

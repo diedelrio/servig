@@ -24,6 +24,9 @@ import { auditRouter, emailLogsRouter } from './modules/admin/routes.js';
 import { dashboardRouter } from './modules/dashboard/routes.js';
 import { configRouter } from './modules/config/routes.js';
 import { catalogsRouter } from './modules/catalogs/routes.js';
+import { priceListRouter } from './modules/pricelist/routes.js';
+import { stockRouter } from './modules/stock/routes.js';
+import { brandOrdersRouter } from './modules/brandorders/routes.js';
 
 export const app = express();
 
@@ -84,6 +87,9 @@ app.use('/api', dashboardRouter);
 app.use('/api/audit', auditRouter);
 app.use('/api/config', configRouter);
 app.use('/api/catalogs', catalogsRouter);
+app.use('/api/pricelists', priceListRouter);
+app.use('/api/stock', stockRouter);
+app.use('/api/brand-orders', brandOrdersRouter);
 app.use('/api/email-logs', emailLogsRouter);
 app.use('/api/public/quote-approval', publicQuoteRouter);
 app.use('/api/public', publicRouter);

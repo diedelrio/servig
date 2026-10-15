@@ -29,3 +29,10 @@
 | RF-25 | Catálogos administrables de marcas, tipos de herramienta y modelos (RN-31) | SHOULD |
 | RF-26 | Configuración editable por el ADMIN: parámetros del negocio y del sistema, con restablecer y auditoría (RN-30, RN-32) | SHOULD |
 | RF-27 | Inicio del portal del cliente con contadores que llevan a la grilla filtrada (RN-34) | SHOULD |
+| RF-28 | Elegir cómo llega la herramienta: recogida a domicilio (con dirección), envío por transporte o entrega en el taller; en el pedido web, en el paso 1 con un interruptor; en el portal, confirmando la opción y la dirección (RN-41) | MUST |
+| RF-30 | Perfil del cliente: sus datos, datos fiscales (razón social, NIF/CIF validado y domicilio fiscal), direcciones, herramientas (corregir serie, fecha y descripción, adjuntar factura) y seguridad (RN-43) | MUST |
+| RF-29 | Direcciones del cliente: varias, una predeterminada; al dar de alta al cliente, en su ficha y en su perfil del portal (RN-42) | MUST |
+| RF-31 | Lista de precios de repuestos y de productos: consulta, alta/edición/inactivación, e importación desde Excel/CSV con formato por lista, simulación previa, copia de seguridad antes de cada importación y actualización solo de lo que cambia (RN-44) | MUST |
+| RF-32 | Presupuesto con repuestos y productos elegidos de la lista: precio vigente tomado del servidor y validación de existencias (RN-44) | MUST |
+| RF-33 | Stock de repuestos y productos: consulta, ingresos, salidas, inventario, mínimo, inactivación y movimientos; reserva al aprobar el presupuesto y paso automático a «pedido de repuestos» si falta alguno (RN-45) | MUST |
+| RF-34 | Pedidos a las marcas: consolidación diaria por marca, envío por correo, seguimiento por estados, recepción total o parcial que actualiza el stock y las reparaciones (RN-46) | MUST |
