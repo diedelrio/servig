@@ -119,6 +119,14 @@ El pedido de reparación público (`/solicitar`, 3 pasos: datos de contacto, her
 - El formulario no usa cookies ni sesión, así que funciona aunque el navegador bloquee las cookies de terceros. Los enlaces de los correos (confirmar solicitud, ver estado) abren la app en su propia pestaña.
 - Si la web no está en `EMBED_ORIGINS`, el navegador bloquea el iframe (error de CSP `frame-ancestors` en su consola).
 
+## Despieces (GSIS)
+
+- **Activación:** variable `APIKEY_GSIS` (la clave del proveedor; solo en el servidor, nunca en el repo ni en el navegador). Sin ella la función queda desactivada (503 `GSIS_DISABLED`). En producción va como secreto del PaaS. Parámetros en Configuración → Sistema → «Despieces (GSIS)».
+- **Pantallas:** portal del cliente `/portal/despiece` (sus herramientas o un modelo escrito), personal `/despieces` y web pública `/despiece` (acepta `?model=DWE490`).
+- **Web pública e iframe:** `/despiece` es la tercera ruta incrustable (junto a `/solicitar` y `/consulta`, mismos `EMBED_ORIGINS` y mismo script de ajuste de altura). Está **apagada** hasta poner «Despieces en la web pública» a 1 en Sistema; hazlo solo cuando el proveedor confirme que su uso público está permitido. Ejemplo: `<iframe src="https://app.mitaller.es/despiece" title="Despiece" style="width:100%;border:0;height:900px"></iframe>`.
+- **Caché:** tabla `GsisCache` (respuestas normalizadas y diagramas ya en PNG). Crece con las consultas distintas; se puede vaciar sin riesgo (`DELETE FROM "GsisCache"`): se vuelve a llenar sola.
+- La conversión de diagramas usa `sharp` (binarios precompilados para Debian/glibc, incluidos en el `npm ci` del Dockerfile).
+
 ## Lista de precios, stock y pedidos a marcas (parámetros a completar)
 
 - **Permisos:** se aplican solos al arrancar la API (`seedRolesAndPermissions`); no hay que ejecutar nada. ADMIN importa y edita la lista; RECEPCION consulta la lista, mueve el stock y gestiona los pedidos; TECNICO consulta.

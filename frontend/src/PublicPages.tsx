@@ -11,10 +11,10 @@ import { Loading } from './Spinner'
 const outside = (embedded: boolean) => (embedded ? { target: '_blank', rel: 'noopener noreferrer' } : {})
 
 /** Marco de las páginas públicas (sin sesión): logo y nombre del taller. */
-export function PublicCard({ title, children }: { title: string; children: ReactNode }) {
+export function PublicCard({ title, children, xwide }: { title: string; children: ReactNode; xwide?: boolean }) {
   const name = useBusinessName()
   return (
-    <main className="card wide">
+    <main className={`card wide${xwide ? " xwide" : ""}`}>
       <div className="row brandrow" style={{ marginBottom: '0.5rem' }}>
         <img className="auth-logo" style={{ margin: 0 }} src="/favicon.svg" alt="" />
         <b>{name}</b>

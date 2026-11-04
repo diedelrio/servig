@@ -219,6 +219,7 @@ td button:not(.link), td .btn { min-height: 34px; padding: 0.35rem 1rem; font-si
 .card:not(.wide) .auth-logo { margin-left: auto; margin-right: auto; }
 .card:not(.wide) h1, .card:not(.wide) > p { text-align: center; }
 .card.wide { max-width: 680px; }
+.card.xwide { max-width: 1180px; } /* páginas con contenido ancho (despiece); en un iframe html.embedded lo anula */
 .auth-logo { display: block; width: 52px; height: 52px; margin: 0 0 0.75rem; border-radius: 22.7%; box-shadow: 0 2px 10px rgba(var(--primary-rgb), 0.28); }
 @media (max-width: 480px) { .card { margin: 0; padding: 1.75rem 1.25rem; border-radius: 0; box-shadow: none; min-height: 100vh; } }
 .center { margin-top: 20vh; text-align: center; color: var(--muted); }

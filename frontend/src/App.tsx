@@ -21,6 +21,7 @@ import CustomerDetail from './CustomerDetail'
 import { PriceListPage } from './PriceListPage'
 import { StockPage } from './StockPage'
 import { BrandOrdersPage } from './BrandOrdersPage'
+import { PortalDiagram, PublicDiagram, StaffDiagram } from './DiagramPages'
 
 export default function App() {
   return (
@@ -37,6 +38,9 @@ export default function App() {
       <Route path="/solicitar" element={<PublicRequest />} />
       <Route path="/solicitud/confirmar" element={<PublicConfirm />} />
       <Route path="/consulta" element={<PublicLookup />} />
+      <Route path="/despiece" element={<PublicDiagram />} />
+      <Route path="/despieces" element={<AppLayout permission="repair:read"><StaffDiagram /></AppLayout>} />
+      <Route path="/portal/despiece" element={<AppLayout role="CLIENTE"><PortalDiagram /></AppLayout>} />
       <Route path="/portal/nueva" element={<AppLayout role="CLIENTE"><PortalRequest /></AppLayout>} />
       <Route path="/portal/reparaciones" element={<AppLayout role="CLIENTE"><PortalList /></AppLayout>} />
       <Route path="/perfil" element={<AppLayout><Profile /></AppLayout>} />

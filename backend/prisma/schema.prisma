@@ -773,3 +773,12 @@ model JobRun {
   name      String   @id @db.VarChar(60)
   lastRunAt DateTime
 }
+
+/// Caché de las respuestas de GSIS (despieces). `payload` guarda el JSON ya normalizado; `blob`, la imagen de un diagrama ya convertida a PNG.
+/// Se sirve caducada si GSIS no responde. No guarda nunca la clave de la API.
+model GsisCache {
+  key       String   @id
+  payload   Json?
+  blob      Bytes?
+  fetchedAt DateTime @default(now())
+}

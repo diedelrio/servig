@@ -27,6 +27,7 @@ import { catalogsRouter } from './modules/catalogs/routes.js';
 import { priceListRouter } from './modules/pricelist/routes.js';
 import { stockRouter } from './modules/stock/routes.js';
 import { brandOrdersRouter } from './modules/brandorders/routes.js';
+import { diagramRouter } from './modules/gsis/routes.js';
 
 export const app = express();
 
@@ -38,8 +39,8 @@ const securityHeaders = (frameAncestors: string[], frameguard: boolean) =>
     xFrameOptions: frameguard,
   });
 const strictHeaders = securityHeaders(["'none'"], true);
-// Únicas páginas que pueden ir en un iframe (los formularios públicos de pedir y consultar una reparación), solo en los orígenes autorizados.
-const EMBEDDABLE_PATHS = new Set(['/solicitar', '/consulta']);
+// Únicas páginas que pueden ir en un iframe (los formularios públicos de pedir y consultar una reparación y el despiece), solo en los orígenes autorizados.
+const EMBEDDABLE_PATHS = new Set(['/solicitar', '/consulta', '/despiece']);
 const embeddableHeaders = env.embedOrigins.length ? securityHeaders(env.embedOrigins, false) : strictHeaders;
 app.use((req, res, next) => (EMBEDDABLE_PATHS.has(req.path) ? embeddableHeaders : strictHeaders)(req, res, next));
 app.use(cors({ origin: env.frontendUrl, credentials: true }));
@@ -92,6 +93,8 @@ app.use('/api/stock', stockRouter);
 app.use('/api/brand-orders', brandOrdersRouter);
 app.use('/api/email-logs', emailLogsRouter);
 app.use('/api/public/quote-approval', publicQuoteRouter);
+app.use('/api/public/diagram', diagramRouter('public'));
+app.use('/api/diagram', diagramRouter('auth'));
 app.use('/api/public', publicRouter);
 
 // Una ruta de API inexistente es un 404 en JSON, nunca la página de la aplicación.

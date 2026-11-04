@@ -1,0 +1,57 @@
+/* Despieces (RN-47). Solo usa los tokens de index.css, así que sigue el tema claro/oscuro. */
+.dg { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+.dg-search { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.6rem; }
+.dg-search label { flex: 1 1 14rem; }
+.dg-hint { margin: -0.4rem 0 0; font-size: 0.85rem; }
+.dg-variant { display: grid; gap: 0.6rem; min-width: 0; }
+.dg-variant select { max-width: 100%; min-width: 0; }
+
+.dg-model { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+.dg-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.6rem; }
+
+
+
+.dg-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
+@media (min-width: 1000px) { .dg-body { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); } }
+
+/* Alturas en px y no en vh: dentro de un iframe que se ajusta a su contenido, vh crearía un bucle de crecimiento. */
+.dg-viewer { display: grid; gap: 0.5rem; }
+.dg-zoom { display: flex; gap: 0.4rem; justify-content: flex-end; }
+.dg-zoom button { min-height: 32px; padding: 0.2rem 0.8rem; font-size: 0.82rem; }
+.dg-canvas { max-height: 640px; overflow: auto; background: #fff; border-radius: var(--radius-sm); box-shadow: var(--shadow-xs); }
+.dg-stage { position: relative; line-height: 0; }
+.dg-stage img { display: block; width: 100%; height: auto; user-select: none; }
+
+/* Anillo clicable centrado en el número de la pieza (las coordenadas de GSIS apuntan a él). Tamaño relativo al dibujo. */
+.dg-hs {
+  position: absolute; width: 2.6%; aspect-ratio: 1; min-width: 20px; padding: 0; min-height: 0; transform: translate(-50%, -62%);
+  background: transparent; border: 2px solid transparent; border-radius: 50%; box-shadow: none; cursor: pointer;
+}
+.dg-stage .dg-hs:hover:not(:disabled) { color: inherit; border-color: rgba(var(--primary-rgb), 0.55); background: rgba(var(--primary-rgb), 0.08); }
+.dg-stage .dg-hs:active:not(:disabled) { transform: translate(-50%, -62%); } /* anula el «escalar al pulsar» global de los botones */
+.dg-stage .dg-hs.on, .dg-stage .dg-hs.on:hover:not(:disabled) { border-color: var(--primary); background: rgba(var(--primary-rgb), 0.18); box-shadow: 0 0 0 3px rgba(var(--primary-rgb), 0.28); }
+.dg-hs:focus-visible { outline: 3px solid rgba(var(--primary-rgb), 0.6); outline-offset: 2px; }
+
+.dg-parts { display: grid; gap: 0.6rem; min-width: 0; }
+.dg-parts h3 { margin: 0; }
+.dg-parts input[type='search'] { max-width: 15rem; }
+.dg-table { max-height: 640px; overflow: auto; }
+.dg-table tbody tr { cursor: pointer; }
+.dg-table tbody tr.dg-sel td { background: var(--primary-soft); }
+.dg-table .dg-wrap { white-space: normal; min-width: 9rem; }
+.dg-subst { color: var(--warning-ink); }
+.dg-note { margin: 0; font-size: 0.82rem; }
+
+.dg-files h3 { margin: 0 0 0.4rem; }
+.dg-files ul { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.3rem; }
+
+/* Cabecera fija de la consulta: modelo ingresado, variante elegida y miniatura del mapa. */
+.dg-summary { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.8rem 1rem; background: var(--bg); border-radius: var(--radius-sm); }
+.dg-summary dl { display: grid; gap: 0.4rem; margin: 0; min-width: 0; }
+.dg-summary dl > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.7rem; }
+.dg-summary dt { color: var(--muted); font-size: 0.8rem; min-width: 7.5rem; }
+.dg-summary dd { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.4rem; min-width: 0; }
+.dg-thumb { flex: none; width: 92px; height: 68px; object-fit: contain; background: #fff; border-radius: 10px; box-shadow: var(--shadow-xs); }
+.dg-desc { margin: 0; }
+.dg-model { gap: 0.8rem; }
+@media (max-width: 480px) { .dg-summary dt { min-width: 100%; } .dg-thumb { width: 72px; height: 54px; } }

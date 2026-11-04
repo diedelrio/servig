@@ -24,6 +24,11 @@ export const env = {
   staticDir: process.env.STATIC_DIR ?? './public',
   /** Webs que pueden incrustar el formulario público (/solicitar) en un iframe. Vacío = nadie. EMBED_ORIGINS="https://www.mitaller.es,https://mitaller.es" */
   embedOrigins: (process.env.EMBED_ORIGINS ?? '').split(',').map((o) => o.trim()).filter(Boolean),
+  /** Despieces de GSIS (solo lectura). Sin clave la función queda desactivada. La clave vive solo aquí: nunca en la base ni en el navegador. */
+  gsis: {
+    apiKey: process.env.APIKEY_GSIS || undefined,
+    baseUrl: (process.env.GSIS_BASE_URL ?? 'https://gsis.pdms.com/api/public').replace(/\/+$/, ''),
+  },
   quote: {
     defaultTaxRate: Number(process.env.DEFAULT_TAX_RATE ?? 21),
     validDays: Number(process.env.QUOTE_VALID_DAYS ?? 15),
