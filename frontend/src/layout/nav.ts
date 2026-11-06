@@ -1,5 +1,5 @@
 import type { IconType } from 'react-icons'
-import { FaClipboardCheck, FaPlusCircle, FaCog, FaHome, FaBoxes, FaCubes, FaDollarSign, FaTruck, FaWarehouse, FaServer, FaSlidersH, FaTools, FaUserAlt, FaUsers, FaWrench } from 'react-icons/fa'
+import { FaFileInvoiceDollar, FaClipboardCheck, FaPlusCircle, FaCog, FaHome, FaBoxes, FaCubes, FaDollarSign, FaTruck, FaWarehouse, FaServer, FaSlidersH, FaTools, FaUserAlt, FaUsers, FaWrench } from 'react-icons/fa'
 import { MdOutlineMarkEmailRead } from 'react-icons/md'
 
 export type NavItem = {
@@ -23,6 +23,7 @@ export const STAFF_NAV: (NavItem | NavGroup)[] = [
   { to: '/', label: 'Inicio', icon: FaHome, end: true, can: 'dashboard:read' },
   { to: '/repairs', label: 'Reparaciones', icon: FaWrench, can: 'repair:read' },
   { to: '/customers', label: 'Clientes', icon: FaUsers, can: 'customer:read' },
+  { to: '/invoices', label: 'Facturas', icon: FaFileInvoiceDollar, can: 'invoice:read' },
   { to: '/despieces', label: 'Despieces', icon: FaCubes, can: 'repair:read' },
   {
     label: 'Administración', icon: FaCog, prefix: '/admin',

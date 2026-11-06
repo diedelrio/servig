@@ -1,0 +1,320 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import QRCode from 'qrcode'
+import { api, apiError, type ApiError } from './api'
+import { useAuth } from './auth'
+import { Loading } from './Spinner'
+import { fmtDateTime } from './status'
+
+const eur = (n: string | number) => `${Number(n).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`
+const day = (d: string | null) => (d ? new Date(d).toLocaleDateString('es-ES') : '—')
+const TYPE: Record<string, string> = { F1: 'Factura', F2: 'Factura simplificada', R1: 'Factura rectificativa' }
+const PAYMENT: Record<string, string> = { EFECTIVO: 'Efectivo', TARJETA: 'Tarjeta', SEPA: 'Domiciliación SEPA', TRANSFERENCIA: 'Transferencia' }
+
+type Line = { description: string; quantity: string; unitPrice: string; taxRate: string }
+type LineView = { id: number; description: string; quantity: string; unitPrice: string; taxRate: string; lineNet: string; lineTax: string }
+type Addr = { line1: string; line2: string | null; postalCode: string | null; city: string | null; province: string | null }
+type Party = { name: string; taxId: string; address?: Addr | string | null; phone?: string | null; website?: string | null }
+type Invoice = {
+  id: number; fullNumber: string | null; type: 'F1' | 'F2' | 'R1'; status: 'BORRADOR' | 'EMITIDA'; customerId: number; repairId: number | null
+  customer: { id: number; name: string; taxId: string | null }; repair: { id: number; number: string } | null
+  rectifies: { id: number; fullNumber: string | null } | null; rectifications: { id: number; fullNumber: string | null; status: string; total: string }[]
+  rectifyReason: string | null; issuer: Party | null; recipient: Party | null; issuedAt: string | null; dueDate: string | null; paymentMethod: string | null; notes: string | null
+  subtotal: string; taxTotal: string; total: string; taxBreakdown: { rate: string; base: string; tax: string }[] | null; lines: LineView[]
+  cancelled: boolean; rectifiedTotal: string | null; qrUrl: string | null; recordHash: string | null
+}
+type Row = { id: number; fullNumber: string | null; type: Invoice['type']; status: Invoice['status']; issuedAt: string | null; total: string; customer: { id: number; name: string }; repair: { id: number; number: string } | null }
+
+const blank = (): Line => ({ description: '', quantity: '1', unitPrice: '0', taxRate: '21' })
+const toLine = (l: LineView): Line => ({ description: l.description, quantity: String(Number(l.quantity)), unitPrice: String(Number(l.unitPrice)), taxRate: String(Number(l.taxRate)) })
+const payload = (ls: Line[]) => ls.map((l) => ({ description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unitPrice), taxRate: Number(l.taxRate) }))
+const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
+/** Vista previa de los totales mientras se escribe (la cifra oficial la calcula el servidor al guardar). */
+function preview(ls: Line[]) {
+  let net = 0, tax = 0
+  for (const l of ls) { const n = round2(Number(l.quantity) * Number(l.unitPrice)); net += n; tax += round2(n * Number(l.taxRate) / 100) }
+  return { net: round2(net), tax: round2(tax), total: round2(net + tax) }
+}
+
+function LinesEditor({ lines, onChange, error }: { lines: Line[]; onChange: (l: Line[]) => void; error?: ApiError | null }) {
+  const set = (i: number, k: keyof Line, v: string) => onChange(lines.map((l, j) => (j === i ? { ...l, [k]: v } : l)))
+  const t = preview(lines)
+  const f = error?.fields ?? {}
+  return (
+    <div>
+      <div className="scroll">
+        <table>
+          <thead><tr><th>Descripción</th><th>Cantidad</th><th>Precio sin IVA</th><th>IVA %</th><th /></tr></thead>
+          <tbody>
+            {lines.map((l, i) => (
+              <tr key={i}>
+                <td><input value={l.description} onChange={(e) => set(i, 'description', e.target.value)} maxLength={300} aria-invalid={!!f[`lines.${i}.description`]} /></td>
+                <td><input type="number" step="0.01" value={l.quantity} onChange={(e) => set(i, 'quantity', e.target.value)} /></td>
+                <td><input type="number" step="0.01" value={l.unitPrice} onChange={(e) => set(i, 'unitPrice', e.target.value)} /></td>
+                <td><input type="number" step="0.01" min="0" max="100" value={l.taxRate} onChange={(e) => set(i, 'taxRate', e.target.value)} /></td>
+                <td className="actions"><button type="button" className="link" onClick={() => onChange(lines.filter((_, j) => j !== i))} disabled={lines.length === 1}>Quitar</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="row between">
+        <button type="button" className="secondary" onClick={() => onChange([...lines, blank()])}>Agregar línea</button>
+        <span>Base {eur(t.net)} · IVA {eur(t.tax)} · <b>Total {eur(t.total)}</b></span>
+      </div>
+    </div>
+  )
+}
+
+export function InvoicesPage() {
+  const { can } = useAuth()
+  const [rows, setRows] = useState<Row[] | null>(null)
+  const [q, setQ] = useState(useSearchParams()[0].get('q') ?? '')
+  const [status, setStatus] = useState('')
+  const [type, setType] = useState('')
+  const [error, setError] = useState<ApiError | null>(null)
+  useEffect(() => {
+    const t = setTimeout(() => {
+      api.get<Row[]>('/invoices', { params: { ...(q ? { q } : {}), ...(status ? { status } : {}), ...(type ? { type } : {}) } }).then((r) => setRows(r.data)).catch((e) => setError(apiError(e)))
+    }, 250)
+    return () => clearTimeout(t)
+  }, [q, status, type])
+  return (
+    <section>
+      <div className="row between">
+        <h1>Facturas</h1>
+        {can('invoice:write') && <Link className="btn" to="/invoices/new">Nueva factura</Link>}
+      </div>
+      <div className="row filters">
+        <input placeholder="Buscar por número, cliente o reparación" value={q} onChange={(e) => setQ(e.target.value)} />
+        <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Estado"><option value="">Todas</option><option value="BORRADOR">Borradores</option><option value="EMITIDA">Emitidas</option></select>
+        <select value={type} onChange={(e) => setType(e.target.value)} aria-label="Tipo"><option value="">Todos los tipos</option><option value="F1">Facturas</option><option value="F2">Simplificadas</option><option value="R1">Rectificativas</option></select>
+      </div>
+      {error && <p className="error">{error.message}</p>}
+      {!rows ? <Loading /> : (
+        <div className="scroll">
+          <table>
+            <thead><tr><th>Número</th><th>Tipo</th><th>Fecha</th><th>Cliente</th><th>Reparación</th><th>Total</th></tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <td><Link to={`/invoices/${r.id}`}>{r.fullNumber ?? `Borrador #${r.id}`}</Link>{r.status === 'BORRADOR' && <> <span className="badge">Borrador</span></>}</td>
+                  <td>{TYPE[r.type]}</td><td>{day(r.issuedAt)}</td>
+                  <td><Link to={`/customers/${r.customer.id}`}>{r.customer.name}</Link></td>
+                  <td>{r.repair ? <Link to={`/repairs/${r.repair.id}`}>{r.repair.number}</Link> : '—'}</td>
+                  <td>{eur(r.total)}</td>
+                </tr>
+              ))}
+              {!rows.length && <tr><td colSpan={6}>Sin resultados</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  )
+}
+
+type Cust = { id: number; name: string; taxId: string | null }
+
+/** Alta de un borrador: desde una reparación (toma el presupuesto aprobado) o para un cliente con líneas libres. */
+export function NewInvoice() {
+  const nav = useNavigate()
+  const [sp] = useSearchParams()
+  const repairId = sp.get('repairId') ? Number(sp.get('repairId')) : undefined
+  const [customerId, setCustomerId] = useState<number | undefined>(sp.get('customerId') ? Number(sp.get('customerId')) : undefined)
+  const [search, setSearch] = useState('')
+  const [found, setFound] = useState<Cust[]>([])
+  const [picked, setPicked] = useState<Cust | null>(null)
+  const [lines, setLines] = useState<Line[]>([blank()])
+  const [error, setError] = useState<ApiError | null>(null)
+  const [trying, setTrying] = useState(!!repairId)
+
+  const create = useCallback(async (body: object) => {
+    setError(null)
+    try { nav(`/invoices/${(await api.post<{ id: number }>('/invoices', body)).data.id}`, { replace: true }) } catch (e) { setError(apiError(e)); setTrying(false) }
+  }, [nav])
+  useEffect(() => { if (repairId) void create({ repairId }) }, [repairId, create])
+  useEffect(() => {
+    if (!customerId || picked) return
+    api.get<Cust>(`/customers/${customerId}`).then((r) => setPicked(r.data)).catch(() => {})
+  }, [customerId, picked])
+  useEffect(() => {
+    if (search.trim().length < 2) { setFound([]); return }
+    const t = setTimeout(() => { api.get<Cust[]>('/customers', { params: { search, status: 'active' } }).then((r) => setFound(r.data.slice(0, 8))) }, 250)
+    return () => clearTimeout(t)
+  }, [search])
+
+  if (trying) return <Loading text="Preparando la factura…" />
+  const submit = (e: FormEvent) => { e.preventDefault(); void create({ ...(repairId ? { repairId } : { customerId }), lines: payload(lines) }) }
+  return (
+    <section>
+      <h1>Nueva factura</h1>
+      {repairId && error?.code === 'NO_APPROVED_QUOTE' && <p className="callout">La reparación no tiene un presupuesto aprobado. Indique a mano lo que se factura.</p>}
+      <form className="panel grid1" onSubmit={submit}>
+        {!repairId && (
+          <div>
+            {picked ? <p>Cliente: <b>{picked.name}</b> {picked.taxId ?? <span className="muted">(sin NIF: saldrá como factura simplificada)</span>} <button type="button" className="link" onClick={() => { setPicked(null); setCustomerId(undefined) }}>Cambiar</button></p> : (
+              <label>Cliente
+                <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Busque por nombre, NIF, email o teléfono" />
+                {found.map((c) => <button type="button" key={c.id} className="link" onClick={() => { setPicked(c); setCustomerId(c.id) }}>{c.name}{c.taxId ? ` · ${c.taxId}` : ''}</button>)}
+              </label>
+            )}
+          </div>
+        )}
+        <LinesEditor lines={lines} onChange={setLines} error={error} />
+        {error && error.code !== 'NO_APPROVED_QUOTE' && <p className="error">{error.message}</p>}
+        <div className="row"><button disabled={(!repairId && !customerId) || lines.some((l) => !l.description.trim())}>Crear borrador</button><Link to="/invoices">Cancelar</Link></div>
+      </form>
+    </section>
+  )
+}
+
+function InvoiceSheet({ inv }: { inv: Invoice }) {
+  const [qr, setQr] = useState('')
+  useEffect(() => { if (inv.qrUrl) QRCode.toDataURL(inv.qrUrl, { margin: 1, width: 150 }).then(setQr).catch(() => {}) }, [inv.qrUrl])
+  const issuer = inv.issuer, rec = inv.recipient
+  const addr = (a?: Addr | string | null) => (!a ? '' : typeof a === 'string' ? a : [a.line1, a.line2, [a.postalCode, a.city].filter(Boolean).join(' '), a.province].filter(Boolean).join(', '))
+  return (
+    <section className="receipt">
+      <header>
+        <h1>{issuer?.name}</h1>
+        <p>NIF {issuer?.taxId}{addr(issuer?.address) && ` · ${addr(issuer?.address)}`}{issuer?.phone && ` · ${issuer.phone}`}</p>
+      </header>
+      <h2 className="rnum">{TYPE[inv.type]} · {inv.fullNumber}</h2>
+      <p>Fecha de expedición: <b>{day(inv.issuedAt)}</b>{inv.dueDate && <> · Vencimiento: <b>{day(inv.dueDate)}</b></>}{inv.paymentMethod && <> · Pago: <b>{PAYMENT[inv.paymentMethod]}</b></>}</p>
+      {rec ? <p>Cliente: <b>{rec.name}</b> · NIF {rec.taxId}{addr(rec.address) && ` · ${addr(rec.address)}`}</p> : <p>Cliente: <b>{inv.customer.name}</b></p>}
+      {inv.rectifies && <p>Rectifica la factura <b>{inv.rectifies.fullNumber}</b>. Motivo: {inv.rectifyReason}</p>}
+      {inv.repair && <p>Reparación: <b>{inv.repair.number}</b></p>}
+      <div className="scroll">
+        <table className="rtable">
+          <thead><tr><th>Descripción</th><th>Cant.</th><th>Precio</th><th>IVA</th><th>Importe</th></tr></thead>
+          <tbody>
+            {inv.lines.map((l) => <tr key={l.id}><td>{l.description}</td><td>{Number(l.quantity)}</td><td>{eur(l.unitPrice)}</td><td>{Number(l.taxRate)} %</td><td>{eur(l.lineNet)}</td></tr>)}
+          </tbody>
+        </table>
+      </div>
+      <table className="rtable">
+        <tbody>
+          {(inv.taxBreakdown ?? []).map((b) => <tr key={b.rate}><th>Base al {Number(b.rate)} %</th><td>{eur(b.base)}</td><th>Cuota</th><td>{eur(b.tax)}</td></tr>)}
+          <tr><th>Total</th><td colSpan={3}><b>{eur(inv.total)}</b></td></tr>
+        </tbody>
+      </table>
+      {inv.notes && <p>Notas: {inv.notes}</p>}
+      {qr && (
+        <p className="row">
+          <img src={qr} alt="QR de verificación" width={110} height={110} />
+          <small>Factura verificable en la sede electrónica de la Agencia Tributaria (código QR).<br />Huella: {inv.recordHash?.slice(0, 16)}…</small>
+        </p>
+      )}
+    </section>
+  )
+}
+
+export default function InvoiceDetail() {
+  const id = Number(useParams().id)
+  const nav = useNavigate()
+  const { can } = useAuth()
+  const [inv, setInv] = useState<Invoice | null>(null)
+  const [lines, setLines] = useState<Line[]>([])
+  const [meta, setMeta] = useState({ type: 'F1', notes: '', paymentMethod: '', dueDate: '' })
+  const [error, setError] = useState<ApiError | null>(null)
+  const [info, setInfo] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [rectifying, setRectifying] = useState(false)
+  const [reason, setReason] = useState('')
+  const [partial, setPartial] = useState(false)
+  const [diff, setDiff] = useState<Line[]>([])
+
+  const load = useCallback(() => {
+    api.get<Invoice>(`/invoices/${id}`).then((r) => {
+      setInv(r.data)
+      setLines(r.data.lines.map(toLine))
+      setMeta({ type: r.data.type, notes: r.data.notes ?? '', paymentMethod: r.data.paymentMethod ?? '', dueDate: r.data.dueDate ? r.data.dueDate.slice(0, 10) : '' })
+    }).catch((e) => setError(apiError(e)))
+  }, [id])
+  useEffect(load, [load])
+
+  const run = async (fn: () => Promise<unknown>, ok: string, after?: () => void) => {
+    setBusy(true); setError(null); setInfo('')
+    try { await fn(); setInfo(ok); after?.(); load() } catch (e) { setError(apiError(e)) } finally { setBusy(false) }
+  }
+  if (!inv) return error ? <p className="error">{error.message}</p> : <Loading />
+
+  const save = (e: FormEvent) => { e.preventDefault(); void run(() => api.put(`/invoices/${id}`, { ...(inv.type === 'R1' ? {} : { type: meta.type }), lines: payload(lines), notes: meta.notes, paymentMethod: meta.paymentMethod, dueDate: meta.dueDate }), 'Borrador guardado.') }
+  const issue = () => {
+    if (!window.confirm('Al emitir se asigna el número de factura y ya no se podrá modificar ni borrar; solo corregir con una rectificativa. ¿Emitir?')) return
+    void run(() => api.post(`/invoices/${id}/issue`), 'Factura emitida.')
+  }
+  const remove = async () => {
+    if (!window.confirm('¿Eliminar este borrador?')) return
+    try { await api.delete(`/invoices/${id}`); nav('/invoices') } catch (e) { setError(apiError(e)) }
+  }
+  const startRectify = () => { setRectifying(true); setError(null); setPartial(false); setReason(''); setDiff(inv.lines.map((l) => ({ ...toLine(l), quantity: '-1' }))) }
+  const rectify = async (e: FormEvent) => {
+    e.preventDefault(); setBusy(true); setError(null)
+    try {
+      const r = await api.post<{ id: number }>(`/invoices/${id}/rectify`, { reason, ...(partial ? { lines: payload(diff) } : {}) })
+      nav(`/invoices/${r.data.id}`)
+    } catch (err) { setError(apiError(err)) } finally { setBusy(false) }
+  }
+  const sel = (k: keyof typeof meta) => ({ value: meta[k], onChange: (e: { target: { value: string } }) => setMeta({ ...meta, [k]: e.target.value }) })
+
+  if (inv.status === 'EMITIDA') {
+    return (
+      <section>
+        <div className="noprint row between">
+          <Link to="/invoices">← Facturas</Link>
+          <div className="row">
+            {inv.cancelled && <span className="badge disabled">Anulada</span>}
+            {inv.rectifiedTotal && !inv.cancelled && Number(inv.rectifiedTotal) !== 0 && <span className="badge">Rectificada parcialmente ({eur(inv.rectifiedTotal)})</span>}
+            {can('invoice:issue') && inv.type !== 'R1' && !inv.cancelled && <button className="secondary" onClick={startRectify}>Rectificar</button>}
+            <button onClick={() => window.print()}>Imprimir / Guardar PDF</button>
+          </div>
+        </div>
+        {error && !rectifying && <p className="error noprint">{error.message}</p>}
+        {inv.rectifications.length > 0 && (
+          <p className="callout noprint">Rectificativas: {inv.rectifications.map((r) => <span key={r.id}><Link to={`/invoices/${r.id}`}>{r.fullNumber ?? `borrador #${r.id}`}</Link> ({eur(r.total)}) </span>)}</p>
+        )}
+        {rectifying && (
+          <form className="panel grid1 noprint" onSubmit={rectify}>
+            <p>La rectificativa no modifica la factura original: emite otra con el importe de la corrección, y ambas quedan registradas.</p>
+            <label>Motivo (obligatorio)<input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} required placeholder="Ej.: error en el precio, devolución del producto…" /></label>
+            <label className="check"><input type="checkbox" checked={partial} onChange={(e) => setPartial(e.target.checked)} /> Corregir solo una parte (si no, se anula la factura entera)</label>
+            {partial && <><p className="muted">Escriba las líneas de la corrección con cantidad negativa para restar.</p><LinesEditor lines={diff} onChange={setDiff} error={error} /></>}
+            {error && <p className="error">{error.message}</p>}
+            <div className="row"><button disabled={busy || reason.trim().length < 5}>Crear rectificativa</button><button type="button" className="link" onClick={() => setRectifying(false)}>Cancelar</button></div>
+          </form>
+        )}
+        <InvoiceSheet inv={inv} />
+        <p className="muted noprint">Emitida el {fmtDateTime(inv.issuedAt!)}. Una factura emitida no puede modificarse.</p>
+      </section>
+    )
+  }
+
+  return (
+    <section>
+      <div className="row between">
+        <h1>{TYPE[inv.type]} <span className="badge">Borrador</span></h1>
+        <Link to="/invoices">← Facturas</Link>
+      </div>
+      <p>Cliente: <Link to={`/customers/${inv.customer.id}`}>{inv.customer.name}</Link> {inv.customer.taxId ?? <span className="muted">(sin NIF)</span>}{inv.repair && <> · Reparación <Link to={`/repairs/${inv.repair.id}`}>{inv.repair.number}</Link></>}{inv.rectifies && <> · Rectifica <Link to={`/invoices/${inv.rectifies.id}`}>{inv.rectifies.fullNumber}</Link> ({inv.rectifyReason})</>}</p>
+      {info && <p className="ok">{info}</p>}
+      <form className="panel grid1" onSubmit={save}>
+        <LinesEditor lines={lines} onChange={setLines} error={error} />
+        <div className="grid2">
+          {inv.type !== 'R1' && <label>Tipo<select {...sel('type')}><option value="F1">Factura completa</option><option value="F2">Factura simplificada (sin datos del cliente)</option></select></label>}
+          <label>Forma de pago<select {...sel('paymentMethod')}><option value="">Sin indicar</option>{Object.entries(PAYMENT).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+          <label>Vencimiento<input type="date" {...sel('dueDate')} /></label>
+        </div>
+        <label>Notas<textarea rows={2} maxLength={1000} {...sel('notes')} /></label>
+        {error && <p className="error">{error.message}</p>}
+        <div className="row">
+          {can('invoice:write') && <button disabled={busy}>Guardar borrador</button>}
+          {can('invoice:issue') && <button type="button" className="secondary" disabled={busy} onClick={issue}>Emitir factura</button>}
+          {can('invoice:write') && <button type="button" className="link" onClick={remove}>Eliminar borrador</button>}
+        </div>
+        {!can('invoice:issue') && <small className="muted">Solo un administrador puede emitir la factura.</small>}
+      </form>
+    </section>
+  )
+}

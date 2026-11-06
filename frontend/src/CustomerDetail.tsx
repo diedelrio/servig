@@ -105,6 +105,7 @@ export default function CustomerDetail() {
             {can('customer:update') && (c.active
               ? <button className="secondary" onClick={() => { setInactivating((v) => !v); setError(null) }}>Inactivar</button>
               : <button className="secondary" onClick={reactivate}>Reactivar</button>)}
+            {can('invoice:write') && c.active && <Link className="btn secondary" to={`/invoices/new?customerId=${c.id}`}>Nueva factura</Link>}
             {can('customer:export') && <button className="secondary" onClick={exportData} title="Descarga todos sus datos en un archivo (derecho de acceso)">Exportar datos</button>}
           </div>
         )}

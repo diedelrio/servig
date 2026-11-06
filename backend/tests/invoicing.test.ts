@@ -1,0 +1,289 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { Server } from 'node:http';
+
+vi.mock('../src/lib/email.js', async (orig) => ({ ...(await orig<typeof import('../src/lib/email.js')>()), sendEmail: vi.fn(async () => true) }));
+
+const { cleanup } = await import('./cleanup.js');
+const { app } = await import('../src/app.js');
+const { prisma } = await import('../src/lib/prisma.js');
+const { hashPassword } = await import('../src/lib/security.js');
+const { invalidateSettings } = await import('../src/lib/settings.js');
+const { recordHash, madridTimestamp, expeditionDate } = await import('../src/lib/verifactu.js');
+const { totalsOf } = await import('../src/modules/invoices/service.js');
+
+let server: Server;
+let base: string;
+const PW = 'ClaveSegura123';
+const DOMAIN = '@inv2.local';
+const rnd = () => Math.random().toString(36).slice(2, 8);
+const uniq = (p = 'c') => `test-${p}-${Date.now()}-${rnd()}${DOMAIN}`;
+const LETTERS = 'TRWAGMYFPDXBNJZSQVHLCKE';
+/** DNI válido y único por prueba. */
+const dni = () => { const n = Math.floor(10_000_000 + Math.random() * 89_999_999); return `${n}${LETTERS[n % 23]}`; };
+
+async function api(path: string, opts: { method?: string; body?: object; auth?: string } = {}) {
+  const res = await fetch(base + path, {
+    method: opts.method ?? 'GET',
+    headers: { 'content-type': 'application/json', ...(opts.auth ? { authorization: `Bearer ${opts.auth}` } : {}) },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  return { status: res.status, json: await res.json().catch(() => null) };
+}
+async function userWith(role: string) {
+  const email = uniq(role.toLowerCase());
+  const r = await prisma.role.findUniqueOrThrow({ where: { name: role } });
+  await prisma.user.create({ data: { email, firstName: 'T', lastName: role, roleId: r.id, passwordHash: await hashPassword(PW), status: 'ACTIVE', emailVerifiedAt: new Date() } });
+  return (await api('/api/auth/login', { method: 'POST', body: { email, password: PW } })).json.accessToken as string;
+}
+let rec: string, tec: string, adm: string;
+
+const KEYS = ['invoice.issuerName', 'invoice.issuerTaxId', 'invoice.series', 'invoice.rectSeries'];
+let saved: { key: string; value: string }[] = [];
+const LINE = { description: 'Mano de obra', quantity: 1.5, unitPrice: 40, taxRate: 21 };
+const PART = { description: 'Escobillas', quantity: 2, unitPrice: 12.35, taxRate: 21 };
+
+/** Cliente con datos fiscales completos (NIF y dirección con código postal) para poder emitir una factura completa. */
+async function customer(withFiscal = true) {
+  const c = await api('/api/customers', { method: 'POST', auth: rec, body: { name: `Cliente ${rnd()}`, email: uniq('cu'), ...(withFiscal ? { taxId: dni() } : {}) } });
+  if (withFiscal) await api(`/api/customers/${c.json.id}/addresses`, { method: 'POST', auth: rec, body: { line1: 'Calle Mayor 1', postalCode: '46001', city: 'Valencia', isFiscal: true } });
+  return c.json.id as number;
+}
+const draft = (customerId: number, lines: object[] = [LINE, PART], extra: object = {}, token = rec) =>
+  api('/api/invoices', { method: 'POST', auth: token, body: { customerId, lines, ...extra } });
+const issue = (id: number, token = adm) => api(`/api/invoices/${id}/issue`, { method: 'POST', auth: token });
+const issued = async (c?: number, lines?: object[]) => (await issue((await draft(c ?? (await customer()), lines)).json.id)).json;
+
+beforeAll(async () => {
+  await new Promise<void>((r) => { server = app.listen(0, () => r()); });
+  base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  [rec, tec, adm] = await Promise.all([userWith('RECEPCION'), userWith('TECNICO'), userWith('ADMIN')]);
+  saved = await prisma.settings.findMany({ where: { key: { in: KEYS } }, select: { key: true, value: true } });
+  const set = (key: string, value: string) => prisma.settings.upsert({ where: { key }, update: { value }, create: { key, value } });
+  await Promise.all([set('invoice.issuerName', 'Taller de Prueba'), set('invoice.issuerTaxId', '12345678Z'), set('invoice.series', 'TST'), set('invoice.rectSeries', 'TSTR')]);
+  invalidateSettings();
+});
+afterAll(async () => {
+  await cleanup(prisma, DOMAIN);
+  await prisma.invoiceSeries.deleteMany({ where: { code: { in: ['TST', 'TSTR'] }, invoices: { none: {} } } }); // series propias de las pruebas: no gastan números de la serie real
+  await prisma.settings.deleteMany({ where: { key: { in: KEYS } } });
+  if (saved.length) await prisma.settings.createMany({ data: saved });
+  invalidateSettings();
+  await new Promise((r) => server.close(r));
+});
+
+describe('importes', () => {
+  it('suma las líneas ya redondeadas y desglosa por tipo de IVA', () => {
+    const t = totalsOf([{ description: 'a', quantity: 3, unitPrice: 0.335, taxRate: 21 }, { description: 'b', quantity: 1, unitPrice: 10, taxRate: 10 }, { description: 'c', quantity: 1, unitPrice: 5, taxRate: 21 }]);
+    expect(t.subtotal.toFixed(2)).toBe('16.01');
+    expect(t.total.sub(t.subtotal).toFixed(2)).toBe(t.taxTotal.toFixed(2));
+    expect(t.breakdown.map((b) => b.rate)).toEqual(['10', '21']);
+    expect(t.breakdown.reduce((a, b) => a + Number(b.base), 0).toFixed(2)).toBe('16.01');
+  });
+});
+
+describe('huella del registro de facturación', () => {
+  const f = { issuerTaxId: '12345678Z', fullNumber: 'F-2026-000001', issuedOn: '06-11-2026', type: 'F1', taxTotal: '21.00', total: '121.00', previousHash: null, recordTimestamp: '2026-11-06T10:00:00+01:00' };
+  it('es SHA-256 en mayúsculas y cambia con cualquier dato', () => {
+    const h = recordHash(f);
+    expect(h).toMatch(/^[0-9A-F]{64}$/);
+    expect(recordHash({ ...f, total: '121.01' })).not.toBe(h);
+    expect(recordHash({ ...f, previousHash: h })).not.toBe(h);
+  });
+  it('da la hora de Madrid con su huso, en verano y en invierno', () => {
+    expect(madridTimestamp(new Date('2026-07-01T10:00:00Z'))).toBe('2026-07-01T12:00:00+02:00');
+    expect(madridTimestamp(new Date('2026-12-01T10:00:00Z'))).toBe('2026-12-01T11:00:00+01:00');
+    expect(expeditionDate(new Date('2026-12-31T23:30:00Z'))).toBe('01-01-2027'); // ya es 1 de enero en Madrid
+  });
+});
+
+describe('borradores', () => {
+  it('crea un borrador sin número y calcula los totales', async () => {
+    const r = await draft(await customer());
+    expect(r.status).toBe(201);
+    expect(r.json).toMatchObject({ status: 'BORRADOR', type: 'F1', fullNumber: null, subtotal: '84.7', taxTotal: '17.79', total: '102.49' });
+    expect(r.json.lines).toHaveLength(2);
+  });
+  it('propone factura simplificada si el cliente no tiene NIF', async () => {
+    expect((await draft(await customer(false))).json.type).toBe('F2');
+  });
+  it('se edita y se elimina mientras es borrador', async () => {
+    const r = await draft(await customer());
+    const up = await api(`/api/invoices/${r.json.id}`, { method: 'PUT', auth: rec, body: { lines: [{ description: 'Una sola', quantity: 1, unitPrice: 100, taxRate: 21 }], notes: 'Nota' } });
+    expect(up.json).toMatchObject({ total: '121', notes: 'Nota' });
+    expect(up.json.lines).toHaveLength(1);
+    expect((await api(`/api/invoices/${r.json.id}`, { method: 'DELETE', auth: rec })).status).toBe(204);
+    expect((await api(`/api/invoices/${r.json.id}`, { auth: rec })).status).toBe(404);
+  });
+  it('rechaza importes negativos fuera de una rectificativa y líneas vacías', async () => {
+    const c = await customer();
+    expect((await draft(c, [{ ...LINE, quantity: -1 }])).json.code).toBe('NEGATIVE_LINES');
+    expect((await draft(c, [])).json.code).toBe('NO_LINES');
+  });
+  it('pide cliente o reparación', async () => {
+    expect((await api('/api/invoices', { method: 'POST', auth: rec, body: { lines: [LINE] } })).status).toBe(400);
+  });
+});
+
+describe('emisión', () => {
+  it('asigna un número correlativo SERIE-AAAA-NNNNNN, guarda los datos fiscales y encadena la huella', async () => {
+    const a = await issued();
+    const b = await issued();
+    const year = new Date().getFullYear();
+    expect(a.fullNumber).toMatch(new RegExp(`^TST-${year}-\\d{6}$`));
+    expect(Number(b.fullNumber.slice(-6))).toBe(Number(a.fullNumber.slice(-6)) + 1);
+    expect(a).toMatchObject({ status: 'EMITIDA', issuer: { name: 'Taller de Prueba', taxId: '12345678Z' } });
+    expect(a.recipient.taxId).toMatch(/^\d{8}[A-Z]$/);
+    expect(a.recordHash).toMatch(/^[0-9A-F]{64}$/);
+    expect(b.previousHash).toBeTruthy();
+    expect(a.qrUrl).toContain('ValidarQR');
+  });
+  it('dos emisiones a la vez no repiten número ni dejan huecos', async () => {
+    const ids = await Promise.all(Array.from({ length: 5 }, async () => (await draft(await customer())).json.id as number));
+    const out = await Promise.all(ids.map((id) => issue(id)));
+    expect(out.every((o) => o.status === 200)).toBe(true);
+    const nums = out.map((o) => Number(o.json.fullNumber.slice(-6))).sort((x, y) => x - y);
+    expect(new Set(nums).size).toBe(5);
+    expect(nums.at(-1)! - nums[0]).toBe(4); // consecutivos aunque otras pruebas emitan a la vez, solo entre las propias no puede haber huecos si nadie intercala
+  });
+  it('una factura emitida no se edita, no se borra y la base de datos tampoco lo permite', async () => {
+    const inv = await issued();
+    expect((await api(`/api/invoices/${inv.id}`, { method: 'PUT', auth: rec, body: { notes: 'x' } })).json.code).toBe('INVOICE_LOCKED');
+    expect((await api(`/api/invoices/${inv.id}`, { method: 'DELETE', auth: rec })).json.code).toBe('INVOICE_LOCKED');
+    await expect(prisma.invoice.update({ where: { id: inv.id }, data: { total: 1 } })).rejects.toThrow(/emitida/);
+    await expect(prisma.invoice.delete({ where: { id: inv.id } })).rejects.toThrow(/emitida/);
+    await expect(prisma.invoiceLine.deleteMany({ where: { invoiceId: inv.id } })).rejects.toThrow(/emitida/);
+    expect((await api(`/api/invoices/${inv.id}/issue`, { method: 'POST', auth: adm })).json.code).toBe('INVOICE_LOCKED');
+  });
+  it('la factura completa exige NIF y dirección del cliente; la simplificada tiene tope', async () => {
+    const noTax = await customer(false);
+    const r1 = await draft(noTax, [LINE], { type: 'F1' });
+    expect((await issue(r1.json.id)).json.code).toBe('CUSTOMER_FISCAL_DATA_MISSING');
+    const big = await draft(noTax, [{ description: 'Grande', quantity: 1, unitPrice: 500, taxRate: 21 }]);
+    expect(big.json.type).toBe('F2');
+    expect((await issue(big.json.id)).json.code).toBe('SIMPLIFIED_LIMIT');
+    const small = await draft(noTax, [{ description: 'Pequeña', quantity: 1, unitPrice: 50, taxRate: 21 }]);
+    const ok = await issue(small.json.id);
+    expect(ok.status).toBe(200);
+    expect(ok.json.recipient).toBeNull();
+  });
+  it('rechaza un total de 0', async () => {
+    const r = await draft(await customer(), [{ description: 'Gratis', quantity: 1, unitPrice: 0, taxRate: 21 }]);
+    expect((await issue(r.json.id)).json.code).toBe('ZERO_TOTAL');
+  });
+  it('sin datos del emisor no se emite', async () => {
+    const r = await draft(await customer());
+    await prisma.settings.update({ where: { key: 'invoice.issuerTaxId' }, data: { value: '' } });
+    invalidateSettings();
+    try {
+      expect((await issue(r.json.id)).json.code).toBe('ISSUER_INCOMPLETE');
+    } finally {
+      await prisma.settings.update({ where: { key: 'invoice.issuerTaxId' }, data: { value: '12345678Z' } });
+      invalidateSettings();
+    }
+  });
+  it('solo el ADMIN emite; recepción y técnico solo recepción prepara y el técnico no accede', async () => {
+    const r = await draft(await customer());
+    expect((await issue(r.json.id, rec)).status).toBe(403);
+    expect((await issue(r.json.id, tec)).status).toBe(403);
+    expect((await draft(await customer(), [LINE], {}, tec)).status).toBe(403);
+    expect((await api('/api/invoices', { auth: tec })).status).toBe(403); // el técnico no ve la facturación
+    expect((await api('/api/invoices', { auth: rec })).status).toBe(200);
+    expect((await api('/api/invoices', {})).status).toBe(401);
+  });
+});
+
+describe('rectificativas', () => {
+  it('anula la factura entera con una rectificativa de importes negativos y serie propia', async () => {
+    const inv = await issued();
+    const r = await api(`/api/invoices/${inv.id}/rectify`, { method: 'POST', auth: adm, body: { reason: 'Factura emitida por error' } });
+    expect(r.status).toBe(201);
+    expect(r.json).toMatchObject({ type: 'R1', status: 'BORRADOR', total: '-102.49', rectifiesId: inv.id });
+    const out = (await issue(r.json.id)).json;
+    expect(out.fullNumber).toMatch(/^TSTR-\d{4}-\d{6}$/);
+    expect(out.recipient).toEqual(inv.recipient);
+    const after = (await api(`/api/invoices/${inv.id}`, { auth: rec })).json;
+    expect(after).toMatchObject({ cancelled: true, rectifiedTotal: '-102.49' });
+    expect((await api(`/api/invoices/${inv.id}/rectify`, { method: 'POST', auth: adm, body: { reason: 'Otra vez más' } })).json.code).toBe('ALREADY_CANCELLED');
+  });
+  it('corrige una parte con líneas de diferencia y no deja pasar de lo facturado', async () => {
+    const inv = await issued(undefined, [{ description: 'Pieza', quantity: 2, unitPrice: 50, taxRate: 21 }]);
+    const body = (q: number) => ({ reason: 'Devuelve piezas', lines: [{ description: 'Pieza', quantity: q, unitPrice: 50, taxRate: 21 }] });
+    const part = await api(`/api/invoices/${inv.id}/rectify`, { method: 'POST', auth: adm, body: body(-1) });
+    expect((await issue(part.json.id)).json.total).toBe('-60.5');
+    const after = (await api(`/api/invoices/${inv.id}`, { auth: rec })).json;
+    expect(after).toMatchObject({ cancelled: false, rectifiedTotal: '-60.50' });
+    expect((await api(`/api/invoices/${inv.id}/rectify`, { method: 'POST', auth: adm, body: { reason: 'Anular lo que queda' } })).json.code).toBe('LINES_REQUIRED');
+    const over = await api(`/api/invoices/${inv.id}/rectify`, { method: 'POST', auth: adm, body: body(-2) });
+    expect((await issue(over.json.id)).json.code).toBe('RECTIFICATION_EXCEEDS');
+  });
+  it('no se rectifica un borrador ni una rectificativa, y solo el ADMIN', async () => {
+    const d = await draft(await customer());
+    expect((await api(`/api/invoices/${d.json.id}/rectify`, { method: 'POST', auth: adm, body: { reason: 'Motivo válido' } })).json.code).toBe('NOT_ISSUED');
+    const inv = await issued();
+    expect((await api(`/api/invoices/${inv.id}/rectify`, { method: 'POST', auth: rec, body: { reason: 'Motivo válido' } })).status).toBe(403);
+    const r = await api(`/api/invoices/${inv.id}/rectify`, { method: 'POST', auth: adm, body: { reason: 'Motivo válido' } });
+    expect((await api(`/api/invoices/${inv.id}/rectify`, { method: 'POST', auth: adm, body: { reason: 'Motivo válido' } })).json.code).toBe('RECTIFICATION_PENDING');
+    const r1 = (await issue(r.json.id)).json;
+    expect((await api(`/api/invoices/${r1.id}/rectify`, { method: 'POST', auth: adm, body: { reason: 'Motivo válido' } })).json.code).toBe('CANNOT_RECTIFY_R1');
+    expect((await api(`/api/invoices/${inv.id}/rectify`, { method: 'POST', auth: adm, body: { reason: 'x' } })).status).toBe(400);
+  });
+});
+
+describe('desde una reparación', () => {
+  async function approvedRepair() {
+    const cid = await customer();
+    const t = await api('/api/tools', { method: 'POST', auth: rec, body: { customerId: cid, type: 'Taladro', brand: 'Bosch', model: 'F1' } });
+    const r = await api('/api/repairs', { method: 'POST', auth: rec, body: { toolId: t.json.id, declaredFault: 'Falla', visualState: 'Ok' } });
+    await api(`/api/repairs/${r.json.id}/transition`, { method: 'POST', auth: tec, body: { to: 'EN_REVISION' } });
+    await api(`/api/repairs/${r.json.id}/quote`, { method: 'PUT', auth: tec, body: { items: [{ type: 'LABOR', description: 'Mano de obra', quantity: 1, unitPrice: 40, taxRate: 21 }] } });
+    return { id: r.json.id as number, cid };
+  }
+  it('toma las líneas del presupuesto aprobado y no admite una segunda factura vigente', async () => {
+    const { id, cid } = await approvedRepair();
+    expect((await api('/api/invoices', { method: 'POST', auth: rec, body: { repairId: id } })).json.code).toBe('NO_APPROVED_QUOTE');
+    await prisma.quoteVersion.updateMany({ where: { quote: { repairId: id } }, data: { status: 'APROBADO' } });
+    const d = await api('/api/invoices', { method: 'POST', auth: rec, body: { repairId: id } });
+    expect(d.status).toBe(201);
+    expect(d.json).toMatchObject({ customerId: cid, repairId: id, total: '48.4' });
+    expect(d.json.lines[0].description).toBe('Mano de obra');
+    expect((await api('/api/invoices', { method: 'POST', auth: rec, body: { repairId: id } })).json.code).toBe('REPAIR_ALREADY_INVOICED');
+    const inv = (await issue(d.json.id)).json;
+    expect((await api('/api/invoices', { method: 'POST', auth: rec, body: { repairId: id } })).json.code).toBe('REPAIR_ALREADY_INVOICED');
+    // Tras anularla del todo con una rectificativa se puede facturar de nuevo.
+    const r = await api(`/api/invoices/${inv.id}/rectify`, { method: 'POST', auth: adm, body: { reason: 'Se factura de nuevo' } });
+    await issue(r.json.id);
+    expect((await api('/api/invoices', { method: 'POST', auth: rec, body: { repairId: id } })).status).toBe(201);
+    expect((await api(`/api/invoices?repairId=${id}`, { auth: rec })).json).toHaveLength(3);
+  });
+});
+
+describe('consulta y control de la cadena', () => {
+  it('filtra por estado, cliente y texto', async () => {
+    const c = await customer();
+    const inv = await issued(c);
+    await draft(c);
+    const emitted = (await api(`/api/invoices?customerId=${c}&status=EMITIDA`, { auth: rec })).json;
+    expect(emitted.map((i: { id: number }) => i.id)).toEqual([inv.id]);
+    expect((await api(`/api/invoices?q=${inv.fullNumber}`, { auth: rec })).json.some((i: { id: number }) => i.id === inv.id)).toBe(true);
+    expect((await api(`/api/invoices?customerId=${c}`, { auth: rec })).json).toHaveLength(2);
+  });
+  it('detecta una factura alterada saltándose las protecciones', async () => {
+    const inv = await issued();
+    const clean = (await api('/api/invoices/verify', { auth: adm })).json;
+    expect(clean.problems.filter((p: { id: number; problem: string }) => p.id === inv.id && p.problem.startsWith('La huella'))).toEqual([]);
+    await prisma.$transaction([
+      prisma.$executeRaw`SELECT set_config('servig.purge', 'on', true)`,
+      prisma.invoice.update({ where: { id: inv.id }, data: { total: 1 } }),
+    ]);
+    const bad = (await api('/api/invoices/verify', { auth: adm })).json;
+    expect(bad.ok).toBe(false);
+    expect(bad.problems.some((p: { id: number; problem: string }) => p.id === inv.id && p.problem.startsWith('La huella'))).toBe(true);
+    expect((await api('/api/invoices/verify', { auth: rec })).status).toBe(403);
+  });
+  it('registra la emisión en la auditoría', async () => {
+    const inv = await issued();
+    const log = await prisma.auditLog.findFirst({ where: { action: 'INVOICE_ISSUED', entity: 'Invoice', entityId: String(inv.id) } });
+    expect(log?.data).toMatchObject({ fullNumber: inv.fullNumber });
+    await prisma.auditLog.deleteMany({ where: { entity: 'Invoice', entityId: String(inv.id) } });
+  });
+});

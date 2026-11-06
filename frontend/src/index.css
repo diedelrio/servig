@@ -480,3 +480,5 @@ table.rules textarea { width: 100%; }
   /* El spinner no puede quedarse quieto (sería un círculo sin significado): con «reducir movimiento» gira más despacio, no se detiene. */
   .spinner { animation-duration: 1.6s !important; }
 }
+.rtable td { white-space: nowrap; }
+.rtable td:first-child { white-space: normal; }

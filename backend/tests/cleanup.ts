@@ -15,6 +15,16 @@ export async function cleanup(prisma: PrismaClient, domain: string) {
   const rIds = repairs.map((r) => r.id);
   const cIds = [...new Set([...customers.map((c) => c.id), ...repairs.map((r) => r.customerId)])];
 
+  // Las facturas emitidas están protegidas por un trigger; solo aquí, dentro de esta transacción, se levanta la protección.
+  const inv = { OR: [{ customerId: { in: cIds } }, { repairId: { in: rIds } }] };
+  if (await prisma.invoice.count({ where: inv })) {
+    await prisma.$transaction([
+      prisma.$executeRaw`SELECT set_config('servig.purge', 'on', true)`,
+      prisma.invoiceLine.deleteMany({ where: { invoice: inv } }),
+      prisma.invoice.deleteMany({ where: inv }),
+    ]);
+  }
+
   const quotes = await prisma.quote.findMany({ where: { repairId: { in: rIds } }, select: { id: true } });
   const versions = await prisma.quoteVersion.findMany({ where: { quoteId: { in: quotes.map((q) => q.id) } }, select: { id: true } });
   const vIds = versions.map((v) => v.id);
