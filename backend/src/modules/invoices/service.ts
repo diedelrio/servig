@@ -6,6 +6,7 @@ import { prisma } from '../../lib/prisma.js';
 import { getBusiness, getNumber, getValue } from '../../lib/settings.js';
 import { isValidSpanishTaxId } from '../../lib/taxId.js';
 import { expeditionDate, madridTimestamp, recordHash, verificationUrl } from '../../lib/verifactu.js';
+import { listFor, summaries } from './payments.js';
 import type { LineIn } from './schemas.js';
 
 const D = Prisma.Decimal;
@@ -50,17 +51,19 @@ async function view(inv: Row) {
   const issuer = inv.issuer as { taxId?: string } | null;
   const issuedOn = inv.issuedAt ? expeditionDate(inv.issuedAt) : null;
   const rectified = inv.type === 'R1' ? null : await rectifiedSum(prisma, inv.id);
+  const payment = (await summaries(prisma, [inv])).get(inv.id) ?? null;
   return {
     ...inv,
+    payment, payments: payment ? await listFor(inv.id) : [],
     rectifiedTotal: rectified ? fixed(rectified) : null,
     cancelled: inv.status === 'EMITIDA' && rectified ? inv.total.add(rectified).isZero() : false,
     qrUrl: issuedOn && issuer?.taxId && inv.fullNumber ? verificationUrl({ issuerTaxId: issuer.taxId, fullNumber: inv.fullNumber, issuedOn, total: fixed(inv.total) }, process.env.NODE_ENV === 'production') : null,
   };
 }
 
-export async function list(q: { status?: string; type?: string; customerId?: number; repairId?: number; q?: string; from?: string; to?: string }) {
+export async function list(q: { status?: string; type?: string; customerId?: number; repairId?: number; q?: string; from?: string; to?: string; payment?: string }) {
   const text = q.q?.trim();
-  return prisma.invoice.findMany({
+  const rows = await prisma.invoice.findMany({
     where: {
       ...(q.status ? { status: q.status as InvoiceStatus } : {}), ...(q.type ? { type: q.type as InvoiceType } : {}),
       ...(q.customerId ? { customerId: q.customerId } : {}), ...(q.repairId ? { repairId: q.repairId } : {}),
@@ -68,8 +71,12 @@ export async function list(q: { status?: string; type?: string; customerId?: num
       ...(text ? { OR: [{ fullNumber: { contains: text, mode: 'insensitive' } }, { customer: { name: { contains: text, mode: 'insensitive' } } }, { repair: { number: { contains: text, mode: 'insensitive' } } }] } : {}),
     },
     orderBy: [{ issuedAt: { sort: 'desc', nulls: 'first' } }, { id: 'desc' }], take: 300,
-    select: { id: true, fullNumber: true, type: true, status: true, issuedAt: true, total: true, customer: { select: { id: true, name: true } }, repair: { select: { id: true, number: true } }, rectifiesId: true },
+    select: { id: true, fullNumber: true, type: true, status: true, issuedAt: true, total: true, dueDate: true, customer: { select: { id: true, name: true } }, repair: { select: { id: true, number: true } }, rectifiesId: true },
   });
+  const sums = await summaries(prisma, rows);
+  const out = rows.map((r) => ({ ...r, payment: sums.get(r.id) ?? null }));
+  if (!q.payment) return out;
+  return out.filter((r) => (q.payment === 'VENCIDA' ? r.payment?.overdue : r.payment?.status === q.payment));
 }
 
 export const get = async (id: number) => view(await load(id));

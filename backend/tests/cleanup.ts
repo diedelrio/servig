@@ -18,6 +18,7 @@ export async function cleanup(prisma: PrismaClient, domain: string) {
   // Las facturas emitidas están protegidas por un trigger; solo aquí, dentro de esta transacción, se levanta la protección.
   const inv = { OR: [{ customerId: { in: cIds } }, { repairId: { in: rIds } }] };
   if (await prisma.invoice.count({ where: inv })) {
+    await prisma.payment.deleteMany({ where: { invoice: inv } });
     await prisma.$transaction([
       prisma.$executeRaw`SELECT set_config('servig.purge', 'on', true)`,
       prisma.invoiceLine.deleteMany({ where: { invoice: inv } }),

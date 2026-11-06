@@ -21,7 +21,7 @@ import CustomerDetail from './CustomerDetail'
 import { PriceListPage } from './PriceListPage'
 import { StockPage } from './StockPage'
 import { BrandOrdersPage } from './BrandOrdersPage'
-import InvoiceDetail, { InvoicesPage, NewInvoice } from './Invoicing'
+import InvoiceDetail, { InvoicesPage, NewInvoice, PaymentsPage } from './Invoicing'
 import { PortalDiagram, PublicDiagram, StaffDiagram } from './DiagramPages'
 
 export default function App() {
@@ -32,6 +32,7 @@ export default function App() {
       <Route path="/customers" element={<AppLayout permission="customer:read"><CustomersPage /></AppLayout>} />
       <Route path="/customers/:id" element={<AppLayout permission="customer:read"><CustomerDetail /></AppLayout>} />
       <Route path="/invoices" element={<AppLayout permission="invoice:read"><InvoicesPage /></AppLayout>} />
+      <Route path="/payments" element={<AppLayout permission="payment:read"><PaymentsPage /></AppLayout>} />
       <Route path="/invoices/new" element={<AppLayout permission="invoice:write"><NewInvoice /></AppLayout>} />
       <Route path="/invoices/:id" element={<AppLayout permission="invoice:read"><InvoiceDetail /></AppLayout>} />
       <Route path="/repairs" element={<AppLayout permission="repair:read"><RepairsPage /></AppLayout>} />

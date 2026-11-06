@@ -21,9 +21,14 @@ type Invoice = {
   rectifies: { id: number; fullNumber: string | null } | null; rectifications: { id: number; fullNumber: string | null; status: string; total: string }[]
   rectifyReason: string | null; issuer: Party | null; recipient: Party | null; issuedAt: string | null; dueDate: string | null; paymentMethod: string | null; notes: string | null
   subtotal: string; taxTotal: string; total: string; taxBreakdown: { rate: string; base: string; tax: string }[] | null; lines: LineView[]
+  payment: Pay | null; payments: Payment[]
   cancelled: boolean; rectifiedTotal: string | null; qrUrl: string | null; recordHash: string | null
 }
-type Row = { id: number; fullNumber: string | null; type: Invoice['type']; status: Invoice['status']; issuedAt: string | null; total: string; customer: { id: number; name: string }; repair: { id: number; number: string } | null }
+type Pay = { net: string; paid: string; due: string; status: 'PENDIENTE' | 'PARCIAL' | 'COBRADA' | 'ANULADA'; overdue: boolean }
+type Payment = { id: number; amount: string; method: string; paidAt: string; reference: string | null; notes: string | null; voidedAt: string | null; voidReason: string | null; createdBy: { firstName: string; lastName: string } }
+const PAY_LABEL: Record<Pay['status'], string> = { PENDIENTE: 'Pendiente', PARCIAL: 'Cobro parcial', COBRADA: 'Cobrada', ANULADA: 'Anulada' }
+const PayBadge = ({ p }: { p: Pay | null }) => (p ? <><span className="badge">{PAY_LABEL[p.status]}</span>{p.overdue && <> <span className="badge disabled">Vencida</span></>}</> : null)
+type Row = { payment: Pay | null; id: number; fullNumber: string | null; type: Invoice['type']; status: Invoice['status']; issuedAt: string | null; total: string; customer: { id: number; name: string }; repair: { id: number; number: string } | null }
 
 const blank = (): Line => ({ description: '', quantity: '1', unitPrice: '0', taxRate: '21' })
 const toLine = (l: LineView): Line => ({ description: l.description, quantity: String(Number(l.quantity)), unitPrice: String(Number(l.unitPrice)), taxRate: String(Number(l.taxRate)) })
@@ -72,13 +77,14 @@ export function InvoicesPage() {
   const [q, setQ] = useState(useSearchParams()[0].get('q') ?? '')
   const [status, setStatus] = useState('')
   const [type, setType] = useState('')
+  const [payment, setPayment] = useState('')
   const [error, setError] = useState<ApiError | null>(null)
   useEffect(() => {
     const t = setTimeout(() => {
-      api.get<Row[]>('/invoices', { params: { ...(q ? { q } : {}), ...(status ? { status } : {}), ...(type ? { type } : {}) } }).then((r) => setRows(r.data)).catch((e) => setError(apiError(e)))
+      api.get<Row[]>('/invoices', { params: { ...(q ? { q } : {}), ...(status ? { status } : {}), ...(type ? { type } : {}), ...(payment ? { payment } : {}) } }).then((r) => setRows(r.data)).catch((e) => setError(apiError(e)))
     }, 250)
     return () => clearTimeout(t)
-  }, [q, status, type])
+  }, [q, status, type, payment])
   return (
     <section>
       <div className="row between">
@@ -89,12 +95,13 @@ export function InvoicesPage() {
         <input placeholder="Buscar por número, cliente o reparación" value={q} onChange={(e) => setQ(e.target.value)} />
         <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Estado"><option value="">Todas</option><option value="BORRADOR">Borradores</option><option value="EMITIDA">Emitidas</option></select>
         <select value={type} onChange={(e) => setType(e.target.value)} aria-label="Tipo"><option value="">Todos los tipos</option><option value="F1">Facturas</option><option value="F2">Simplificadas</option><option value="R1">Rectificativas</option></select>
+        <select value={payment} onChange={(e) => setPayment(e.target.value)} aria-label="Cobro"><option value="">Todos los cobros</option><option value="PENDIENTE">Pendientes</option><option value="PARCIAL">Cobro parcial</option><option value="COBRADA">Cobradas</option><option value="VENCIDA">Vencidas</option></select>
       </div>
       {error && <p className="error">{error.message}</p>}
       {!rows ? <Loading /> : (
         <div className="scroll">
           <table>
-            <thead><tr><th>Número</th><th>Tipo</th><th>Fecha</th><th>Cliente</th><th>Reparación</th><th>Total</th></tr></thead>
+            <thead><tr><th>Número</th><th>Tipo</th><th>Fecha</th><th>Cliente</th><th>Reparación</th><th>Total</th><th>Cobro</th></tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id}>
@@ -102,10 +109,10 @@ export function InvoicesPage() {
                   <td>{TYPE[r.type]}</td><td>{day(r.issuedAt)}</td>
                   <td><Link to={`/customers/${r.customer.id}`}>{r.customer.name}</Link></td>
                   <td>{r.repair ? <Link to={`/repairs/${r.repair.id}`}>{r.repair.number}</Link> : '—'}</td>
-                  <td>{eur(r.total)}</td>
+                  <td>{eur(r.total)}</td><td><PayBadge p={r.payment} /></td>
                 </tr>
               ))}
-              {!rows.length && <tr><td colSpan={6}>Sin resultados</td></tr>}
+              {!rows.length && <tr><td colSpan={7}>Sin resultados</td></tr>}
             </tbody>
           </table>
         </div>
@@ -210,6 +217,89 @@ function InvoiceSheet({ inv }: { inv: Invoice }) {
   )
 }
 
+const today = () => new Date().toISOString().slice(0, 10)
+
+/** Cobros de una factura emitida: resumen, historial y alta. Un cobro erróneo se anula con motivo, no se borra. */
+function PaymentsPanel({ inv, reload }: { inv: Invoice; reload: () => void }) {
+  const { can } = useAuth()
+  const p = inv.payment!
+  const [form, setForm] = useState({ amount: '', method: 'EFECTIVO', paidAt: today(), reference: '' })
+  const [error, setError] = useState<ApiError | null>(null)
+  const [busy, setBusy] = useState(false)
+  const submit = async (e: FormEvent) => {
+    e.preventDefault(); setBusy(true); setError(null)
+    try { await api.post(`/invoices/${inv.id}/payments`, { amount: Number(form.amount || p.due), method: form.method, paidAt: form.paidAt, reference: form.reference }); setForm({ ...form, amount: '', reference: '' }); reload() } catch (err) { setError(apiError(err)) } finally { setBusy(false) }
+  }
+  const voidIt = async (x: Payment) => {
+    const reason = window.prompt(`Motivo para anular el cobro de ${eur(x.amount)} (mínimo 5 caracteres):`)
+    if (!reason) return
+    try { await api.post(`/invoices/payments/${x.id}/void`, { reason }); reload() } catch (err) { setError(apiError(err)) }
+  }
+  return (
+    <div className="panel noprint">
+      <div className="row between"><h2>Cobros <PayBadge p={p} /></h2><span>Cobrado {eur(p.paid)} de {eur(p.net)} · <b>Pendiente {eur(p.due)}</b></span></div>
+      {inv.payments.length > 0 && (
+        <div className="scroll"><table>
+          <thead><tr><th>Fecha</th><th>Forma</th><th>Importe</th><th>Referencia</th><th>Registró</th><th /></tr></thead>
+          <tbody>{inv.payments.map((x) => (
+            <tr key={x.id} className={x.voidedAt ? 'struck' : ''}>
+              <td>{day(x.paidAt)}</td><td>{PAYMENT[x.method]}</td><td>{eur(x.amount)}</td><td>{x.reference ?? '—'}</td><td>{x.createdBy.firstName} {x.createdBy.lastName}</td>
+              <td className="actions">{x.voidedAt ? <small>Anulado: {x.voidReason}</small> : can('payment:write') && <button className="link" onClick={() => voidIt(x)}>Anular</button>}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+      {can('payment:write') && p.status !== 'COBRADA' && p.status !== 'ANULADA' && (
+        <form className="grid2" onSubmit={submit}>
+          <label>Importe<input type="number" step="0.01" min="0.01" value={form.amount} placeholder={p.due} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></label>
+          <label>Forma de pago<select value={form.method} onChange={(e) => setForm({ ...form, method: e.target.value })}>{Object.entries(PAYMENT).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+          <label>Fecha<input type="date" max={today()} value={form.paidAt} onChange={(e) => setForm({ ...form, paidAt: e.target.value })} /></label>
+          <label>Referencia (opcional)<input value={form.reference} maxLength={100} onChange={(e) => setForm({ ...form, reference: e.target.value })} placeholder="Nº de operación, recibo…" /></label>
+          <button disabled={busy}>Registrar cobro</button>
+        </form>
+      )}
+      {error && <p className="error">{error.message}</p>}
+    </div>
+  )
+}
+
+type Report = { rows: { id: number; amount: string; method: string; paidAt: string; reference: string | null; invoice: { id: number; fullNumber: string; customer: { id: number; name: string } } }[]; totals: Record<string, string>; total: string }
+
+/** Cobros de un periodo con el total por forma de pago (cierre de caja). */
+export function PaymentsPage() {
+  const [from, setFrom] = useState(today())
+  const [to, setTo] = useState(today())
+  const [method, setMethod] = useState('')
+  const [r, setR] = useState<Report | null>(null)
+  const [error, setError] = useState<ApiError | null>(null)
+  useEffect(() => {
+    api.get<Report>('/invoices/payments', { params: { from, to, ...(method ? { method } : {}) } }).then((x) => setR(x.data)).catch((e) => setError(apiError(e)))
+  }, [from, to, method])
+  return (
+    <section>
+      <h1>Cobros</h1>
+      <div className="row filters">
+        <label>Desde<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+        <label>Hasta<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+        <select value={method} onChange={(e) => setMethod(e.target.value)} aria-label="Forma de pago"><option value="">Todas las formas</option>{Object.entries(PAYMENT).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+      </div>
+      {error && <p className="error">{error.message}</p>}
+      {!r ? <Loading /> : (
+        <>
+          <p>{Object.entries(r.totals).map(([k, v]) => <span key={k} className="badge">{PAYMENT[k]}: {eur(v)}</span>)} <b>Total {eur(r.total)}</b></p>
+          <div className="scroll"><table>
+            <thead><tr><th>Fecha</th><th>Factura</th><th>Cliente</th><th>Forma</th><th>Importe</th><th>Referencia</th></tr></thead>
+            <tbody>
+              {r.rows.map((x) => <tr key={x.id}><td>{day(x.paidAt)}</td><td><Link to={`/invoices/${x.invoice.id}`}>{x.invoice.fullNumber}</Link></td><td>{x.invoice.customer.name}</td><td>{PAYMENT[x.method]}</td><td>{eur(x.amount)}</td><td>{x.reference ?? '—'}</td></tr>)}
+              {!r.rows.length && <tr><td colSpan={6}>Sin cobros en el periodo</td></tr>}
+            </tbody>
+          </table></div>
+        </>
+      )}
+    </section>
+  )
+}
+
 export default function InvoiceDetail() {
   const id = Number(useParams().id)
   const nav = useNavigate()
@@ -285,6 +375,7 @@ export default function InvoiceDetail() {
             <div className="row"><button disabled={busy || reason.trim().length < 5}>Crear rectificativa</button><button type="button" className="link" onClick={() => setRectifying(false)}>Cancelar</button></div>
           </form>
         )}
+        {inv.payment && inv.payment.status !== 'ANULADA' && <PaymentsPanel inv={inv} reload={load} />}
         <InvoiceSheet inv={inv} />
         <p className="muted noprint">Emitida el {fmtDateTime(inv.issuedAt!)}. Una factura emitida no puede modificarse.</p>
       </section>

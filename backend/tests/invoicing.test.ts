@@ -287,3 +287,81 @@ describe('consulta y control de la cadena', () => {
     await prisma.auditLog.deleteMany({ where: { entity: 'Invoice', entityId: String(inv.id) } });
   });
 });
+
+describe('cobros', () => {
+  const pay = (id: number, body: object, token = rec) => api(`/api/invoices/${id}/payments`, { method: 'POST', auth: token, body });
+  const total = async (id: number) => (await api(`/api/invoices/${id}`, { auth: rec })).json;
+
+  it('registra cobros parciales y pasa de pendiente a parcial y a cobrada', async () => {
+    const inv = await issued(undefined, [{ description: 'Pieza', quantity: 1, unitPrice: 100, taxRate: 21 }]); // 121 €
+    expect(inv.payment).toMatchObject({ status: 'PENDIENTE', paid: '0.00', due: '121.00' });
+    expect((await pay(inv.id, { amount: 50, method: 'EFECTIVO' })).status).toBe(201);
+    expect((await total(inv.id)).payment).toMatchObject({ status: 'PARCIAL', paid: '50.00', due: '71.00' });
+    expect((await pay(inv.id, { amount: 71, method: 'TARJETA', reference: 'TPV 123' })).status).toBe(201);
+    const after = await total(inv.id);
+    expect(after.payment).toMatchObject({ status: 'COBRADA', due: '0.00' });
+    expect(after.payments).toHaveLength(2);
+    expect((await pay(inv.id, { amount: 1, method: 'EFECTIVO' })).json.code).toBe('EXCEEDS_BALANCE');
+  });
+  it('no deja cobrar más de lo pendiente aunque lleguen a la vez', async () => {
+    const inv = await issued(undefined, [{ description: 'Pieza', quantity: 1, unitPrice: 100, taxRate: 21 }]);
+    const r = await Promise.all([1, 2, 3].map(() => pay(inv.id, { amount: 60, method: 'EFECTIVO' })));
+    expect(r.filter((x) => x.status === 201)).toHaveLength(2); // 60 + 60 = 120 ≤ 121; el tercero ya no cabe
+    expect(r.filter((x) => x.json?.code === 'EXCEEDS_BALANCE')).toHaveLength(1);
+  });
+  it('valida importe, fecha y estado de la factura', async () => {
+    const d = await draft(await customer());
+    expect((await pay(d.json.id, { amount: 10, method: 'EFECTIVO' })).json.code).toBe('NOT_ISSUED');
+    const inv = await issued();
+    expect((await pay(inv.id, { amount: 0, method: 'EFECTIVO' })).status).toBe(400);
+    expect((await pay(inv.id, { amount: 1.234, method: 'EFECTIVO' })).status).toBe(400);
+    expect((await pay(inv.id, { amount: 1, method: 'BIZUM' })).status).toBe(400);
+    expect((await pay(inv.id, { amount: 1, method: 'EFECTIVO', paidAt: '2099-01-01' })).json.code).toBe('FUTURE_DATE');
+    expect((await pay(inv.id, { amount: 1, method: 'EFECTIVO' }, tec)).status).toBe(403);
+  });
+  it('lo que se debe descuenta las rectificativas, y una anulada no se cobra ni se rectifica', async () => {
+    const inv = await issued(undefined, [{ description: 'Pieza', quantity: 2, unitPrice: 50, taxRate: 21 }]); // 121 €
+    await pay(inv.id, { amount: 60.5, method: 'SEPA' });
+    const r = await api(`/api/invoices/${inv.id}/rectify`, { method: 'POST', auth: adm, body: { reason: 'Devuelve una pieza', lines: [{ description: 'Pieza', quantity: -1, unitPrice: 50, taxRate: 21 }] } });
+    await issue(r.json.id);
+    expect((await total(inv.id)).payment).toMatchObject({ net: '60.50', status: 'COBRADA', due: '0.00' }); // ya cobró lo que corresponde
+    const inv2 = await issued();
+    const full = await api(`/api/invoices/${inv2.id}/rectify`, { method: 'POST', auth: adm, body: { reason: 'Anulada por error' } });
+    await issue(full.json.id);
+    expect((await total(inv2.id)).payment.status).toBe('ANULADA');
+    expect((await pay(inv2.id, { amount: 1, method: 'EFECTIVO' })).json.code).toBe('ALREADY_CANCELLED');
+    expect((await pay(full.json.id, { amount: 1, method: 'EFECTIVO' })).json.code).toBe('CANNOT_PAY_R1');
+  });
+  it('un cobro erróneo se anula con motivo, no se borra, y vuelve a quedar pendiente', async () => {
+    const inv = await issued();
+    const p = (await pay(inv.id, { amount: Number(inv.total), method: 'EFECTIVO' })).json;
+    const v = (m: string) => api(`/api/invoices/payments/${p.id}/void`, { method: 'POST', auth: rec, body: { reason: m } });
+    expect((await v('x')).status).toBe(400);
+    expect((await v('Importe mal tecleado')).status).toBe(204);
+    expect((await v('Otra vez más')).status === 409).toBe(true);
+    const after = await total(inv.id);
+    expect(after.payment.status).toBe('PENDIENTE');
+    expect(after.payments).toHaveLength(1);
+    expect(after.payments[0]).toMatchObject({ voidReason: 'Importe mal tecleado' });
+  });
+  it('filtra las facturas por estado de cobro y resume los cobros por forma de pago', async () => {
+    const c = await customer();
+    const a = await issued(c, [{ description: 'A', quantity: 1, unitPrice: 100, taxRate: 21 }]);
+    const b = await issued(c, [{ description: 'B', quantity: 1, unitPrice: 100, taxRate: 21 }]);
+    await pay(a.id, { amount: 121, method: 'TARJETA', paidAt: '2026-03-10' });
+    await pay(b.id, { amount: 21, method: 'EFECTIVO', paidAt: '2026-03-10' });
+    const ids = async (s: string) => (await api(`/api/invoices?customerId=${c}&payment=${s}`, { auth: rec })).json.map((i: { id: number }) => i.id);
+    expect(await ids('COBRADA')).toEqual([a.id]);
+    expect(await ids('PARCIAL')).toEqual([b.id]);
+    const rep = (await api(`/api/invoices/payments?from=2026-03-10&to=2026-03-10&method=TARJETA`, { auth: rec })).json;
+    expect(rep.rows.some((r: { invoice: { id: number } }) => r.invoice.id === a.id)).toBe(true);
+    expect(Number(rep.totals.TARJETA)).toBeGreaterThanOrEqual(121);
+    expect((await api('/api/invoices/payments', { auth: tec })).status).toBe(403);
+  });
+  it('marca como vencida la factura impagada pasado su vencimiento', async () => {
+    const d = await draft(await customer(), [LINE], { dueDate: '2020-01-01' });
+    const inv = (await issue(d.json.id)).json;
+    expect(inv.payment.overdue).toBe(true);
+    expect((await api(`/api/invoices?customerId=${inv.customerId}&payment=VENCIDA`, { auth: rec })).json).toHaveLength(1);
+  });
+});
