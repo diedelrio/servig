@@ -6,6 +6,7 @@ import { HttpError } from '../../lib/http.js';
 import { linkCustomerByEmail } from '../../lib/customerLink.js';
 import { invoiceMeta } from './invoice.js';
 import { cleanAddress } from './addresses.js';
+import { guardDuplicates, nameKey, phoneKey } from './duplicates.js';
 
 /** '' → null; así vaciar un campo en la edición lo borra. */
 const nullify = <T extends Record<string, unknown>>(o: T) =>
@@ -25,10 +26,14 @@ function conflict(e: unknown): never {
 
 // ---------- Clientes ----------
 
-export async function listCustomers(search?: string) {
-  const where: Prisma.CustomerWhereInput = search
-    ? { OR: ['name', 'taxId', 'email', 'phone'].map((f) => ({ [f]: { contains: search, mode: 'insensitive' } })) }
-    : {};
+export async function listCustomers(search?: string, filter: { status?: 'active' | 'inactive'; tag?: string } = {}) {
+  const like = (fields: string[]) => fields.map((f) => ({ [f]: { contains: search, mode: 'insensitive' as const } }));
+  const where: Prisma.CustomerWhereInput = {
+    // También por sus personas de contacto.
+    ...(search ? { OR: [...like(['name', 'taxId', 'email', 'phone']), { contacts: { some: { OR: like(['name', 'email', 'phone']) } } }] } : {}),
+    ...(filter.status ? { active: filter.status === 'active' } : {}),
+    ...(filter.tag ? { tags: { has: filter.tag } } : {}),
+  };
   const rows = await prisma.customer.findMany({ where, include: { _count: { select: { tools: true } } }, orderBy: { name: 'asc' }, take: 200 });
   return rows.map(({ _count, ...c }) => ({ ...c, toolCount: _count.tools }));
 }
@@ -39,6 +44,7 @@ export async function getCustomer(id: number) {
     include: {
       tools: { orderBy: { createdAt: 'desc' }, include: { invoice: invoiceMeta } },
       addresses: { orderBy: [{ isDefault: 'desc' }, { id: 'asc' }] },
+      contacts: { orderBy: [{ name: 'asc' }, { id: 'asc' }] },
       users: { select: { id: true, email: true, status: true } },
       repairs: {
         orderBy: { receivedAt: 'desc' },
@@ -68,13 +74,26 @@ export async function getCustomer(id: number) {
   };
 }
 
+const cleanTags = (tags: string[]) => [...new Set(tags.map((t) => t.toLowerCase()))]; // siempre en minúsculas y sin repetidas
+
+/** Consentimiento comercial: al darlo se anota cuándo y por qué vía; al retirarlo se borra. */
+const consentData = (on?: boolean, source?: string) =>
+  on === undefined ? {} : on ? { marketingConsent: true, marketingConsentAt: new Date(), marketingConsentSource: source || 'taller' } : { marketingConsent: false, marketingConsentAt: null, marketingConsentSource: null };
+
+type Control = { checkDuplicates?: boolean; confirmDuplicate?: boolean; duplicateReason?: string; version?: number };
+
 export async function createCustomer(userId: number, input: Record<string, unknown>) {
-  const { address, ...rest } = input;
+  const { address, checkDuplicates, confirmDuplicate, duplicateReason, marketingConsent, marketingConsentSource, tags, ...rest } = input as Record<string, unknown> & Control & { marketingConsent?: boolean; marketingConsentSource?: string; tags?: string[] };
+  const reviewed = checkDuplicates ? await guardDuplicates({ name: rest.name as string, phone: rest.phone as string, email: rest.email as string }, { confirmDuplicate, duplicateReason }) : null;
   try {
     const c = await prisma.customer.create({
-      data: { ...nullify(rest), ...(address ? { addresses: { create: { ...cleanAddress(address as Record<string, unknown>), isDefault: true } } } : {}) } as Prisma.CustomerCreateInput,
+      data: {
+        ...nullify(rest), ...(tags ? { tags: cleanTags(tags) } : {}), ...consentData(marketingConsent, marketingConsentSource),
+        ...(address ? { addresses: { create: { ...cleanAddress(address as Record<string, unknown>), isDefault: true } } } : {}),
+      } as Prisma.CustomerCreateInput,
     });
-    await audit('CUSTOMER_CREATED', 'Customer', c.id, userId);
+    await audit('CUSTOMER_CREATED', 'Customer', c.id, userId, reviewed ? { duplicateReviewed: reviewed } : undefined);
+    if (marketingConsent) await audit('CUSTOMER_CONSENT_CHANGED', 'Customer', c.id, userId, { marketingConsent: true, source: marketingConsentSource || 'taller' });
     await linkCustomerByEmail(c.email);
     return c;
   } catch (e) {
@@ -83,9 +102,32 @@ export async function createCustomer(userId: number, input: Record<string, unkno
 }
 
 export async function updateCustomer(userId: number, id: number, input: Record<string, unknown>) {
+  const { version, checkDuplicates, confirmDuplicate, duplicateReason, marketingConsent, marketingConsentSource, tags, ...rest } = input as Record<string, unknown> & Control & { marketingConsent?: boolean; marketingConsentSource?: string; tags?: string[] };
+  const current = await prisma.customer.findUnique({ where: { id } });
+  if (!current) throw new HttpError(404, 'Cliente no encontrado');
+  // Solo se comparan los datos que cambian: una ficha que ya tenía un parecido no vuelve a avisar por lo que no se toca.
+  const changed = (k: 'name' | 'phone' | 'email') => (k in rest && (k === 'name' ? nameKey(rest.name as string) !== nameKey(current.name) : k === 'phone' ? phoneKey(rest.phone as string) !== phoneKey(current.phone) : ((rest.email as string) || '') !== (current.email ?? '')));
+  const reviewed = checkDuplicates
+    ? await guardDuplicates({ name: changed('name') ? (rest.name as string) : null, phone: changed('phone') ? (rest.phone as string) : null, email: changed('email') ? (rest.email as string) : null }, { confirmDuplicate, duplicateReason }, id)
+    : null;
+  // El consentimiento solo se anota (fecha y vía) cuando cambia: reenviar el mismo valor al guardar la ficha no lo reinicia.
+  const consentChanged = marketingConsent !== undefined && marketingConsent !== current.marketingConsent;
+  const data = { ...nullify(rest), ...(tags ? { tags: cleanTags(tags) } : {}), ...(consentChanged ? consentData(marketingConsent, marketingConsentSource) : {}), version: { increment: 1 } };
   try {
-    const c = await prisma.customer.update({ where: { id }, data: nullify(input) as Prisma.CustomerUpdateInput });
-    await audit('CUSTOMER_UPDATED', 'Customer', id, userId, { fields: Object.keys(input) });
+    let c;
+    if (version !== undefined) {
+      // Control de ediciones simultáneas: solo se guarda si nadie cambió la ficha desde que se abrió.
+      const done = await prisma.customer.updateMany({ where: { id, version }, data: data as Prisma.CustomerUpdateManyMutationInput });
+      if (done.count === 0) throw Object.assign(new HttpError(409, 'Otra persona modificó esta ficha mientras la editaba. Recárguela y vuelva a aplicar sus cambios.', 'STALE_VERSION'), { data: { version: current.version } });
+      c = await prisma.customer.findUniqueOrThrow({ where: { id } });
+    } else {
+      c = await prisma.customer.update({ where: { id }, data: data as Prisma.CustomerUpdateInput });
+    }
+    const fields = Object.keys(input).filter((k) => !['version', 'checkDuplicates', 'confirmDuplicate', 'duplicateReason'].includes(k));
+    await audit('CUSTOMER_UPDATED', 'Customer', id, userId, { fields, ...(reviewed ? { duplicateReviewed: reviewed } : {}) });
+    if (consentChanged) {
+      await audit('CUSTOMER_CONSENT_CHANGED', 'Customer', id, userId, { marketingConsent, ...(marketingConsent ? { source: marketingConsentSource || 'taller' } : {}) });
+    }
     await linkCustomerByEmail(c.email);
     return c;
   } catch (e) {

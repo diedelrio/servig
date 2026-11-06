@@ -5,7 +5,10 @@ import { createAddress, deleteAddress, listAddresses, updateAddress } from './ad
 import { HttpError, validate } from '../../lib/http.js';
 import { requireAuth, requirePermission } from '../../middleware/auth.js';
 import * as s from './service.js';
-import { addressUpdateSchema, addressWriteSchema, createCustomerSchema, createToolSchema, updateCustomerSchema, updateToolSchema } from './schemas.js';
+import { addressUpdateSchema, addressWriteSchema, createCustomerSchema, createToolSchema, inactivateSchema, reactivateSchema, updateCustomerSchema, updateToolSchema } from './schemas.js';
+import { findDuplicates } from './duplicates.js';
+import { contactSchema, contactUpdateSchema, createContact, deleteContact, listContacts, updateContact } from './contacts.js';
+import { exportCustomer, inactivateCustomer, reactivateCustomer } from './lifecycle.js';
 
 const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
 const id = (v: unknown) => Number(v);
@@ -14,7 +17,13 @@ export const customersRouter = Router();
 customersRouter.use(requireAuth);
 
 customersRouter.get('/', requirePermission('customer:read'), async (req, res) => {
-  res.json(await s.listCustomers(str(req.query.search)));
+  const status = req.query.status === 'active' || req.query.status === 'inactive' ? req.query.status : undefined;
+  res.json(await s.listCustomers(str(req.query.search), { status, tag: str(req.query.tag)?.toLowerCase() }));
+});
+// «Buscar antes de crear» (RN-48): posibles coincidencias con lo que se está escribiendo.
+customersRouter.get('/duplicates', requirePermission('customer:read'), async (req, res) => {
+  const text = (v: unknown) => (typeof v === 'string' ? v.slice(0, 150) : undefined);
+  res.json(await findDuplicates({ name: text(req.query.name), phone: text(req.query.phone), email: text(req.query.email), taxId: text(req.query.taxId) }, req.query.excludeId ? id(req.query.excludeId) : undefined));
 });
 customersRouter.get('/:id', requirePermission('customer:read'), async (req, res) => {
   res.json(await s.getCustomer(id(req.params.id)));
@@ -24,6 +33,34 @@ customersRouter.post('/', requirePermission('customer:create'), validate(createC
 });
 customersRouter.patch('/:id', requirePermission('customer:update'), validate(updateCustomerSchema), async (req, res) => {
   res.json(await s.updateCustomer(req.user!.id, id(req.params.id), req.body));
+});
+
+// Ciclo de vida y datos personales (RN-50, RN-51).
+customersRouter.post('/:id/inactivate', requirePermission('customer:update'), validate(inactivateSchema), async (req, res) => {
+  res.json(await inactivateCustomer(req.user!.id, id(req.params.id), req.body.reason));
+});
+customersRouter.post('/:id/reactivate', requirePermission('customer:update'), validate(reactivateSchema), async (req, res) => {
+  res.json(await reactivateCustomer(req.user!.id, id(req.params.id), req.body.note));
+});
+customersRouter.get('/:id/export', requirePermission('customer:export'), async (req, res) => {
+  const data = await exportCustomer(req.user!.id, id(req.params.id));
+  res.setHeader('Content-Disposition', `attachment; filename="cliente-${id(req.params.id)}.json"`);
+  res.json(data);
+});
+
+// Personas de contacto (RN-49).
+customersRouter.get('/:id/contacts', requirePermission('customer:read'), async (req, res) => {
+  res.json(await listContacts(id(req.params.id)));
+});
+customersRouter.post('/:id/contacts', requirePermission('customer:update'), validate(contactSchema), async (req, res) => {
+  res.status(201).json(await createContact(req.user!.id, id(req.params.id), req.body));
+});
+customersRouter.patch('/:id/contacts/:contactId', requirePermission('customer:update'), validate(contactUpdateSchema), async (req, res) => {
+  res.json(await updateContact(req.user!.id, id(req.params.id), id(req.params.contactId), req.body));
+});
+customersRouter.delete('/:id/contacts/:contactId', requirePermission('customer:update'), async (req, res) => {
+  await deleteContact(req.user!.id, id(req.params.id), id(req.params.contactId));
+  res.status(204).end();
 });
 
 // Libreta de direcciones del cliente (RN-42).

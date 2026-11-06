@@ -34,6 +34,7 @@ export async function cleanup(prisma: PrismaClient, domain: string) {
   await prisma.tool.deleteMany({ where: { customerId: { in: cIds } } });
   await prisma.user.updateMany({ where: { customerId: { in: cIds } }, data: { customerId: null } });
   await prisma.customerAddress.deleteMany({ where: { customerId: { in: cIds } } });
+  await prisma.customerContact.deleteMany({ where: { customerId: { in: cIds } } });
   await prisma.customer.deleteMany({ where: { id: { in: cIds } } });
 
   const where = { userId: { in: uIds } };

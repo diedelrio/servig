@@ -2,7 +2,10 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api, apiError, type ApiError } from './api'
 import { useAuth } from './auth'
-import { CustomerFields } from './CustomersPage'
+import { CustomerFields, customerPayload } from './CustomersPage'
+import { ContactBook } from './ContactBook'
+import { candidatesOf, DuplicateWarning, useDuplicates } from './CustomerDuplicates'
+import { downloadFile } from './downloadFile'
 import { AddressBook } from './AddressBook'
 import { ToolForm, type Tool } from './ToolForm'
 import { InvoiceLink } from './invoice'
@@ -12,6 +15,8 @@ import { Loading } from './Spinner'
 
 type Customer = {
   id: number; name: string; taxId: string | null; email: string | null; phone: string | null; notes: string | null
+  version: number; active: boolean; inactiveReason: string | null; inactiveAt: string | null; source: string | null; tags: string[]
+  marketingConsent: boolean; marketingConsentAt: string | null; marketingConsentSource: string | null
   createdAt: string; quotes: { repairId: number; repairNumber: string; version: number; status: string; total: string; sentAt: string | null; current: boolean }[]; documents: { id: number; repairId: number; repairNumber: string; filename: string; mime: string; size: number; createdAt: string; visibleToCustomer: boolean }[]; tools: Tool[]; repairs: { id: number; number: string; status: string; receivedAt: string; toolId: number; declaredFault: string }[]; portalUser: { email: string; status: string } | null
 }
 
@@ -46,6 +51,9 @@ export default function CustomerDetail() {
   const [toolForm, setToolForm] = useState<'new' | number | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
   const [info, setInfo] = useState('')
+  const [inactivating, setInactivating] = useState(false)
+  const [reason, setReason] = useState('')
+  const dups = useDuplicates(id)
 
   const load = useCallback(() => {
     api.get<Customer>(`/customers/${id}`).then((r) => setC(r.data)).catch(() => setMissing(true))
@@ -55,7 +63,12 @@ export default function CustomerDetail() {
   const run = async (fn: () => Promise<unknown>, ok: string, done: () => void) => {
     setError(null)
     setInfo('')
-    try { await fn(); setInfo(ok); done(); load() } catch (e) { setError(apiError(e)) }
+    try { await fn(); setInfo(ok); done(); load() } catch (e) {
+      const er = apiError(e)
+      const found = candidatesOf(er)
+      if (found) dups.setCandidates(found) // el servidor encontró parecidos que la pantalla aún no mostraba
+      setError(er)
+    }
   }
 
   if (missing) return <section><h1>Cliente no encontrado</h1><Link to="/customers">Volver</Link></section>
@@ -68,30 +81,69 @@ export default function CustomerDetail() {
 
   const saveCustomer = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    const data = Object.fromEntries(new FormData(e.currentTarget))
-    run(() => api.patch(`/customers/${id}`, data), 'Cliente actualizado.', () => setEditing(false))
+    // version: la de la ficha que se abrió. Si otra persona la cambió mientras tanto, el servidor lo rechaza (409 STALE_VERSION) en vez de pisar su trabajo.
+    const data = { ...customerPayload(e.currentTarget), version: c.version, ...dups.decision() }
+    run(() => api.patch(`/customers/${id}`, data), 'Cliente actualizado.', () => { setEditing(false); dups.reset() })
   }
+  const inactivate = (e: FormEvent) => {
+    e.preventDefault()
+    run(() => api.post(`/customers/${id}/inactivate`, { reason }), 'Cliente inactivado.', () => { setInactivating(false); setReason('') })
+  }
+  const reactivate = () => run(() => api.post(`/customers/${id}/reactivate`, {}), 'Cliente reactivado.', () => {})
+  const exportData = () => downloadFile(`/customers/${id}/export`, `cliente-${id}.json`).catch((e) => setError(apiError(e)))
+  const openRepairs = error?.code === 'HAS_OPEN_REPAIRS' ? ((error.data as { repairs?: { id: number; number: string; status: string }[] } | undefined)?.repairs ?? []) : []
+  const day = (d: string | null) => (d ? new Date(d).toLocaleDateString() : '—')
 
   return (
     <section>
       <p><Link to="/customers">← Clientes</Link></p>
       <div className="row between">
-        <h1>{c.name}</h1>
-        {can('customer:update') && !editing && <button onClick={() => { setEditing(true); setError(null) }}>Editar</button>}
+        <h1>{c.name} {!c.active && <span className="badge disabled">Inactivo</span>}</h1>
+        {!editing && (
+          <div className="row">
+            {can('customer:update') && <button onClick={() => { setEditing(true); setInactivating(false); setError(null); dups.reset() }}>Editar</button>}
+            {can('customer:update') && (c.active
+              ? <button className="secondary" onClick={() => { setInactivating((v) => !v); setError(null) }}>Inactivar</button>
+              : <button className="secondary" onClick={reactivate}>Reactivar</button>)}
+            {can('customer:export') && <button className="secondary" onClick={exportData} title="Descarga todos sus datos en un archivo (derecho de acceso)">Exportar datos</button>}
+          </div>
+        )}
       </div>
       {info && <p className="ok">{info}</p>}
+      {error && !editing && !inactivating && <p className="error">{error.message}</p>}
+      {!c.active && <p className="callout">Cliente inactivo desde el {day(c.inactiveAt)}: {c.inactiveReason}. Conserva todo su historial, pero no admite reparaciones nuevas hasta reactivarlo.</p>}
+
+      {inactivating && c.active && (
+        <form className="panel grid1" onSubmit={inactivate}>
+          <p>Un cliente inactivo no admite reparaciones nuevas, pero conserva todo su historial. Se puede reactivar cuando quiera.</p>
+          <label>Motivo (obligatorio; queda anotado)
+            <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} required placeholder="Ej.: cierre de la empresa, no desea seguir trabajando con el taller…" />
+          </label>
+          {error && <p className="error">{error.message}</p>}
+          {openRepairs.length > 0 && (
+            <ul>{openRepairs.map((r) => <li key={r.id}><Link to={`/repairs/${r.id}`}>{r.number}</Link> · {STATUS_LABEL[r.status] ?? r.status}</li>)}</ul>
+          )}
+          <div className="row"><button disabled={reason.trim().length < 5}>Inactivar cliente</button><button type="button" className="link" onClick={() => { setInactivating(false); setError(null) }}>Cancelar</button></div>
+        </form>
+      )}
 
       {editing ? (
-        <form className="panel grid2" onSubmit={saveCustomer}>
+        <form className="panel grid2" onSubmit={saveCustomer} onChange={(e) => dups.check(e.currentTarget, c)}>
           <CustomerFields c={c} error={error} />
-          {error && !Object.keys(error.fields).length && <p className="error">{error.message}</p>}
-          <div className="row"><button>Guardar</button><button type="button" className="link" onClick={() => setEditing(false)}>Cancelar</button></div>
+          <DuplicateWarning d={dups} />
+          {error?.code === 'STALE_VERSION'
+            ? <div className="callout">{error.message} <button type="button" className="link" onClick={() => { setEditing(false); setError(null); load() }}>Recargar la ficha</button></div>
+            : error && !Object.keys(error.fields).length && <p className="error">{error.message}</p>}
+          <div className="row"><button>Guardar</button><button type="button" className="link" onClick={() => { setEditing(false); dups.reset() }}>Cancelar</button></div>
         </form>
       ) : (
         <dl className="panel details">
           <dt>DNI/NIF/CIF</dt><dd>{c.taxId ?? '—'}</dd>
           <dt>Email</dt><dd>{c.email ?? '—'}</dd>
           <dt>Teléfono</dt><dd>{c.phone ?? '—'}</dd>
+          <dt>Cómo nos conoció</dt><dd>{c.source ?? '—'}</dd>
+          <dt>Etiquetas</dt><dd>{c.tags.length ? c.tags.map((t) => <span key={t} className="badge tag">{t}</span>) : '—'}</dd>
+          <dt>Comunicaciones comerciales</dt><dd>{c.marketingConsent ? `Sí, desde el ${day(c.marketingConsentAt)}${c.marketingConsentSource ? ` (${c.marketingConsentSource})` : ''}` : 'No'}</dd>
           <dt>Observaciones</dt><dd>{c.notes ?? '—'}</dd>
           <dt>Alta</dt><dd>{new Date(c.createdAt).toLocaleDateString()}</dd>
           <dt>Acceso al portal</dt><dd>{c.portalUser ? `Vinculado (${c.portalUser.email})` : 'Sin cuenta vinculada'}</dd>
@@ -100,6 +152,9 @@ export default function CustomerDetail() {
 
       <h2>Direcciones</h2>
       <div className="panel"><AddressBook base={`/customers/${c.id}/addresses`} canEdit={can('customer:update')} /></div>
+
+      <h2>Personas de contacto</h2>
+      <div className="panel"><ContactBook customerId={c.id} canEdit={can('customer:update')} /></div>
 
       <div className="row between">
         <h2>Herramientas</h2>
@@ -124,7 +179,7 @@ export default function CustomerDetail() {
               <tr key={t.id}>
                 <td>{t.type}</td><td>{t.brand}</td><td>{t.model}</td><td>{t.serialNumber ?? '—'}</td><td>{t.purchaseDate ?? '—'}{t.invoice && <><br /><InvoiceLink url={`/tools/${t.id}/invoice`} invoice={t.invoice} /></>}</td>
                 <td>{t.warrantyExpiresAt ? <span className={`badge ${t.warrantyActive ? 'active' : 'disabled'}`}>{t.warrantyActive ? 'Vigente' : 'Vencida'} · {t.warrantyExpiresAt}</span> : '—'}</td>
-                <td className="actions">{can('repair:create') && <Link to={`/repairs/new?customerId=${c.id}&toolId=${t.id}`}>Recibir</Link>}{' '}{can('tool:update') && <button className="link" onClick={() => { setToolForm(t.id); setError(null) }}>Editar</button>}</td>
+                <td className="actions">{can('repair:create') && c.active && <Link to={`/repairs/new?customerId=${c.id}&toolId=${t.id}`}>Recibir</Link>}{' '}{can('tool:update') && <button className="link" onClick={() => { setToolForm(t.id); setError(null) }}>Editar</button>}</td>
               </tr>
             ))}
             {!c.tools.length && <tr><td colSpan={7}>Sin herramientas registradas</td></tr>}

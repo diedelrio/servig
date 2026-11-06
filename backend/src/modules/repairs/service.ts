@@ -8,6 +8,7 @@ import { repairReceivedMail } from '../../lib/emailTemplates.js';
 import { sniff } from '../../lib/fileType.js';
 import * as storage from '../../lib/storage.js';
 import { toolView } from '../customers/service.js';
+import { assertCustomerActive } from '../customers/lifecycle.js';
 import { invoiceMeta } from '../customers/invoice.js';
 import { deliveryView, type DeliveryMethod } from '../../lib/delivery.js';
 import { allowedFor } from './workflow.js';
@@ -35,6 +36,7 @@ type CreateInput = {
 export async function createRepair(userId: number, role: string, i: CreateInput) {
   const tool = await prisma.tool.findUnique({ where: { id: i.toolId }, include: { customer: true } });
   if (!tool) throw new HttpError(404, 'Herramienta no encontrada');
+  assertCustomerActive(tool.customer);
 
   // RN-02: omitir el presupuesto es excepcional. «En garantía» es lo que declara quien recepciona, así que no basta: la herramienta
   // debe tener registrada una garantía vigente. Sin ella solo un ADMIN puede omitirlo (queda anotado en la auditoría).

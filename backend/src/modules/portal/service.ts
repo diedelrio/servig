@@ -16,6 +16,7 @@ import { createAddress, getOwnAddress } from '../customers/addresses.js';
 import type { AddressInput } from '../customers/schemas.js';
 import { deliveryMail, deliveryView, snapshotOf, type AddressSnapshot, type DeliveryMethod } from '../../lib/delivery.js';
 import { nextNumber } from '../repairs/service.js';
+import { assertCustomerActive } from '../customers/lifecycle.js';
 import { transitionRepair } from '../repairs/workflow.js';
 
 /**
@@ -214,6 +215,7 @@ export async function requestRepair(
 ) {
   const tool = await prisma.tool.findFirst({ where: { id: i.toolId, customerId }, include: { customer: true } });
   if (!tool) throw new HttpError(404, 'Herramienta no encontrada'); // una ajena responde igual que una inexistente
+  assertCustomerActive(tool.customer, 'Su cuenta de cliente está inactiva. Contacte con el taller para pedir una reparación.');
 
   // Cómo llega la herramienta (RN-41). En una recogida se congela una COPIA de la dirección: una guardada del cliente o una nueva
   // (que además queda en su libreta). Una dirección ajena responde 404, igual que una inexistente.

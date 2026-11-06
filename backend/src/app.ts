@@ -117,8 +117,8 @@ if (existsSync(join(staticDir, 'index.html'))) {
 
 app.use((err: Error, req: express.Request, res: express.Response, _next: express.NextFunction) => {
   if (err instanceof HttpError) {
-    const { details } = err as HttpError & { details?: unknown };
-    return res.status(err.status).json({ error: err.message, code: err.code, details });
+    const { details, data } = err as HttpError & { details?: unknown; data?: unknown };
+    return res.status(err.status).json({ error: err.message, code: err.code, details, data });
   }
   // Errores del parser de cuerpo (JSON mal formado, cuerpo demasiado grande).
   const status = (err as { status?: number }).status;

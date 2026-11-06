@@ -13,6 +13,7 @@ import { storeInvoiceFile } from '../customers/invoice.js';
 import { deliveryMail, snapshotOf, type AddressSnapshot, type DeliveryMethod } from '../../lib/delivery.js';
 import { cleanAddress } from '../customers/addresses.js';
 import type { AddressInput } from '../customers/schemas.js';
+import { assertCustomerActive } from '../customers/lifecycle.js';
 import * as storage from '../../lib/storage.js';
 
 /**
@@ -95,6 +96,7 @@ export async function confirmRequest(token: string) {
     if (claim.count === 0) return null;
     // Un email que ya tiene ficha usa esa ficha (sin tocar sus datos); si no, se crea con lo que escribió.
     const existing = await tx.customer.findUnique({ where: { email: r.email } });
+    if (existing) assertCustomerActive(existing, 'No es posible registrar esta solicitud. Contacte con el taller.');
     const customer = existing ?? (await tx.customer.create({ data: { name: r.name, email: r.email, phone: r.phone } }));
     // Una ficha nueva se queda con la dirección de recogida como predeterminada; en una ficha que ya existía no se toca nada (el pedido conserva su copia).
     if (!existing && r.deliveryMethod === 'PICKUP' && r.pickupAddress) {

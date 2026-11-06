@@ -145,11 +145,43 @@ model Customer {
   notes     String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  /// Control de ediciones simultáneas: cada cambio la incrementa y quien edita con una versión vieja recibe un conflicto.
+  version   Int      @default(1)
+  /// Cómo conoció el taller (recomendación, web, marca…) y etiquetas libres para agrupar.
+  source    String?  @db.VarChar(80)
+  tags      String[] @default([])
+  /// Un cliente inactivo conserva su historial pero no admite reparaciones nuevas.
+  active         Boolean   @default(true)
+  inactiveReason String?   @db.VarChar(300)
+  inactiveAt     DateTime?
+  /// Consentimiento para comunicaciones comerciales (los avisos de una reparación en curso no lo necesitan).
+  marketingConsent       Boolean   @default(false)
+  marketingConsentAt     DateTime?
+  marketingConsentSource String?   @db.VarChar(60)
 
   tools     Tool[]
   users     User[] // cuentas del portal vinculadas
   repairs   Repair[]
   addresses CustomerAddress[]
+  contacts  CustomerContact[]
+}
+
+/// Personas de contacto de un cliente (además de los datos propios de la ficha): administración, obra, quien aprueba presupuestos…
+model CustomerContact {
+  id         Int      @id @default(autoincrement())
+  customerId Int
+  customer   Customer @relation(fields: [customerId], references: [id])
+  name       String   @db.VarChar(150)
+  role       String?  @db.VarChar(80) // cargo o relación: «Administración», «Jefe de obra»…
+  email      String?  @db.VarChar(200)
+  phone      String?  @db.VarChar(40)
+  /// Para qué se le contacta: GENERAL, BILLING (facturas), OPERATIONS (recogidas y entregas), QUOTES (presupuestos).
+  purposes   String[] @default([])
+  notes      String?  @db.VarChar(300)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([customerId])
 }
 
 /// Cómo llega la herramienta al taller: la recogen en un domicilio, la envía el cliente por transporte o la lleva al local.

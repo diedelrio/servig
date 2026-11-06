@@ -13,7 +13,15 @@ const customerFields = {
   email,
   phone: text(40),
   notes: text(2000),
+  // CRM (RN-49): cómo conoció el taller, etiquetas libres y consentimiento para comunicaciones comerciales (RN-51).
+  source: text(80),
+  tags: z.array(z.string().trim().min(1).max(30)).max(10).optional(),
+  marketingConsent: z.boolean().optional(),
+  marketingConsentSource: text(60),
 };
+// Aviso de duplicados (RN-48): con checkDuplicates el servidor responde 409 DUPLICATE_CANDIDATES si la ficha parece repetida,
+// salvo que se confirme (confirmDuplicate) explicando el motivo. La pantalla del taller lo envía siempre.
+const duplicateFields = { checkDuplicates: z.boolean().optional(), confirmDuplicate: z.boolean().optional(), duplicateReason: text(300) };
 
 // Dirección (RN-42). Calle, código postal y localidad son obligatorios al crearla o completarla; el resto, opcional.
 export const addressFields = {
@@ -31,8 +39,11 @@ export const addressWriteSchema = addressSchema.extend({ isDefault: z.boolean().
 export const addressUpdateSchema = addressWriteSchema.partial();
 
 // Al dar de alta un cliente se puede indicar ya su primera dirección (queda como predeterminada).
-export const createCustomerSchema = z.object({ ...customerFields, address: addressSchema.optional() });
-export const updateCustomerSchema = z.object(customerFields).partial();
+export const createCustomerSchema = z.object({ ...customerFields, ...duplicateFields, address: addressSchema.optional() });
+// version = la que se cargó al abrir la ficha: si otra persona la cambió mientras tanto, el servidor responde 409 STALE_VERSION (RN-49).
+export const updateCustomerSchema = z.object({ ...customerFields, ...duplicateFields, version: z.number().int().positive() }).partial();
+export const inactivateSchema = z.object({ reason: z.string().trim().max(300) });
+export const reactivateSchema = z.object({ note: text(300) });
 
 const toolFields = {
   type: z.string().trim().min(1, 'El tipo es obligatorio').max(80),

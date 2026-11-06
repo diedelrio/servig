@@ -55,10 +55,11 @@ api.interceptors.response.use(
   (err: AxiosError) => { finish(err.config); return Promise.reject(err) },
 )
 
-export type ApiError = { message: string; code?: string; fields: Record<string, string> }
+/** `data` trae información extra de algunos errores (p. ej. los clientes parecidos de un 409 DUPLICATE_CANDIDATES). */
+export type ApiError = { message: string; code?: string; fields: Record<string, string>; data?: unknown }
 export function apiError(e: unknown): ApiError {
-  const d = (e as AxiosError<{ error?: string; code?: string; details?: { field: string; message: string }[] }>).response?.data
+  const d = (e as AxiosError<{ error?: string; code?: string; details?: { field: string; message: string }[]; data?: unknown }>).response?.data
   const fields: Record<string, string> = {}
   d?.details?.forEach((x) => { fields[x.field] ??= x.message })
-  return { message: d?.error ?? 'No se pudo conectar con el servidor', code: d?.code, fields }
+  return { message: d?.error ?? 'No se pudo conectar con el servidor', code: d?.code, fields, data: d?.data }
 }

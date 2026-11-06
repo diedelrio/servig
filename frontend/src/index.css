@@ -368,6 +368,12 @@ tbody tr { transition: background 0.15s var(--ease); }
 tbody tr:hover td { background: var(--row-hover); }
 tbody tr:last-child td { border-bottom: 0; }
 tr.struck td { color: var(--muted); text-decoration: line-through; }
+tr.muted-row td { color: var(--muted); }
+.badge.tag { margin-left: 0.35rem; background: var(--primary-soft); color: var(--primary-text); }
+.dup-box { display: grid; gap: 0.5rem; grid-column: 1 / -1; }
+.dup-box ul { margin: 0; padding-left: 1.1rem; }
+.check-group { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; grid-column: 1 / -1; padding: 0; border: 0; }
+.check-group legend { padding: 0; margin-bottom: 0.3rem; color: var(--muted); font-size: 0.85rem; }
 .actions { text-align: right; }
 
 /* ───────── Insignias ───────── */
