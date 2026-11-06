@@ -8,9 +8,13 @@ export async function cleanup(prisma: PrismaClient, domain: string) {
   const users = await prisma.user.findMany({ where: { email: { endsWith: domain } }, select: { id: true } });
   const uIds = users.map((u) => u.id);
   // Extractos importados por estos usuarios (los movimientos conciliados apuntan a cobros: se sueltan antes de borrarlos).
-  await prisma.bankTransaction.updateMany({ where: { import: { userId: { in: uIds } } }, data: { paymentId: null, status: 'PENDIENTE' } });
+  await prisma.bankTransaction.updateMany({ where: { import: { userId: { in: uIds } } }, data: { paymentId: null, supplierPaymentId: null, status: 'PENDIENTE' } });
   await prisma.bankTransaction.deleteMany({ where: { import: { userId: { in: uIds } } } });
   await prisma.bankImport.deleteMany({ where: { userId: { in: uIds } } });
+  // Compras y proveedores de prueba.
+  await prisma.supplierPayment.deleteMany({ where: { createdById: { in: uIds } } });
+  await prisma.purchaseInvoice.deleteMany({ where: { createdById: { in: uIds } } });
+  await prisma.supplier.deleteMany({ where: { email: { endsWith: domain } } });
   const customers = await prisma.customer.findMany({ where: { email: { endsWith: domain } }, select: { id: true } });
   const repairs = await prisma.repair.findMany({
     where: { OR: [{ customerId: { in: customers.map((c) => c.id) } }, { receivedById: { in: uIds } }] },

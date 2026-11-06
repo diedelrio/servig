@@ -612,3 +612,107 @@ describe('remesas SEPA (RN-57)', () => {
     } finally { await setCreditor('ES12ZZZ12345678Z', GOOD2); }
   });
 });
+
+describe('compras y pagos a proveedores (RN-58)', () => {
+  const supplier = async (over: object = {}) => (await api('/api/purchases/suppliers', { method: 'POST', auth: adm, body: { name: `Suministros ${rnd()} Valencia`, email: uniq('prov'), ...over } })).json;
+  const purchase = (supplierId: number, body: object = {}, token = adm) =>
+    api('/api/purchases/invoices', { method: 'POST', auth: token, body: { supplierId, number: `A-${rnd()}`, issuedAt: '2026-03-01', subtotal: 100, taxTotal: 21, ...body } });
+  const pay = (id: number, body: object, token = adm) => api(`/api/purchases/invoices/${id}/payments`, { method: 'POST', auth: token, body: { method: 'TRANSFERENCIA', ...body } });
+  const get = async (id: number) => (await api(`/api/purchases/invoices/${id}`, { auth: adm })).json;
+  const imp = async (csv: string) => (await api('/api/bank/imports', { method: 'POST', auth: adm, body: { filename: 'e.csv', content: csv } })).json;
+  const txOf = async (importId: number) => (await api(`/api/bank/transactions?importId=${importId}`, { auth: adm })).json[0];
+
+  it('gestiona proveedores: NIF único, IBAN validado, inactivar y solo ADMIN', async () => {
+    const taxId = `B${Math.floor(1e7 + Math.random() * 8e7)}`;
+    const s = await supplier({ taxId: ` ${taxId.toLowerCase()} `, iban: 'ES91 2100 0418 4502 0005 1332' });
+    expect(s).toMatchObject({ taxId, iban: 'ES9121000418450200051332', active: true });
+    expect((await api('/api/purchases/suppliers', { method: 'POST', auth: adm, body: { name: 'Otro', taxId } })).json.code).toBe('DUPLICATE_TAXID');
+    expect((await api('/api/purchases/suppliers', { method: 'POST', auth: adm, body: { name: 'Mal IBAN', iban: 'ES00 1234' } })).status).toBe(400);
+    expect((await api(`/api/purchases/suppliers/${s.id}`, { method: 'PATCH', auth: adm, body: { phone: '600111222', active: false } })).json).toMatchObject({ phone: '600111222', active: false, name: s.name });
+    expect((await purchase(s.id)).json.code).toBe('SUPPLIER_INACTIVE');
+    expect((await api('/api/purchases/suppliers', { auth: rec })).status).toBe(403);
+    expect((await api(`/api/purchases/suppliers?q=${s.name.split(' ')[1]}`, { auth: adm })).json.some((x: { id: number }) => x.id === s.id)).toBe(true);
+  });
+  it('registra una factura recibida: total = base + IVA − retención, sin repetirla', async () => {
+    const s = await supplier();
+    const r = await purchase(s.id, { number: 'F-77', subtotal: 1000, taxTotal: 210, withholding: 150 });
+    expect(r.status).toBe(201);
+    expect(Number(r.json.total)).toBe(1060);
+    expect(r.json.payment).toMatchObject({ status: 'PENDIENTE', due: '1060.00' });
+    expect((await purchase(s.id, { number: 'F-77' })).json.code).toBe('DUPLICATE_PURCHASE');
+    expect((await purchase((await supplier()).id, { number: 'F-77' })).status).toBe(201); // el mismo número de otro proveedor sí
+    expect((await purchase(s.id, { subtotal: 100, taxTotal: 21, withholding: 121 })).status).toBe(400);
+    expect((await purchase(s.id, { issuedAt: '2099-01-01' })).json.code).toBe('FUTURE_DATE');
+    expect((await purchase(s.id, { subtotal: 10.123 })).status).toBe(400);
+    expect((await purchase(s.id, {}, rec)).status).toBe(403);
+  });
+  it('registra pagos parciales sin pasarse y los anula con motivo', async () => {
+    const p = (await purchase((await supplier()).id)).json; // 121
+    expect((await pay(p.id, { amount: 50 })).status).toBe(201);
+    expect((await get(p.id)).payment).toMatchObject({ status: 'PARCIAL', paid: '50.00', due: '71.00' });
+    expect((await pay(p.id, { amount: 72 })).json.code).toBe('EXCEEDS_BALANCE');
+    const r = await Promise.all([1, 2].map(() => pay(p.id, { amount: 40 })));
+    expect(r.filter((x) => x.status === 201)).toHaveLength(1); // 50 + 40 + 40 > 121
+    const done = await pay(p.id, { amount: 31 });
+    expect((await get(p.id)).payment.status).toBe('PAGADA');
+    expect((await pay(p.id, { amount: 1, paidAt: '2099-01-01' })).status).toBeGreaterThanOrEqual(400);
+    const v = (m: string) => api(`/api/purchases/payments/${done.json.id}/void`, { method: 'POST', auth: adm, body: { reason: m } });
+    expect((await v('x')).status).toBe(400);
+    expect((await v('Importe equivocado')).status).toBe(204);
+    expect((await v('Otra vez más')).json.code).toBe('ALREADY_VOIDED');
+    expect((await get(p.id)).payment.status).toBe('PARCIAL');
+  });
+  it('anula una factura recibida solo si no tiene pagos', async () => {
+    const p = (await purchase((await supplier()).id)).json;
+    await pay(p.id, { amount: 10 });
+    const v = () => api(`/api/purchases/invoices/${p.id}/void`, { method: 'POST', auth: adm, body: { reason: 'Registrada por error' } });
+    expect((await v()).json.code).toBe('HAS_PAYMENTS');
+    const pays = (await get(p.id)).payments;
+    await api(`/api/purchases/payments/${pays[0].id}/void`, { method: 'POST', auth: adm, body: { reason: 'Pago mal puesto' } });
+    expect((await v()).status).toBe(204);
+    expect((await get(p.id)).payment.status).toBe('ANULADA');
+    expect((await pay(p.id, { amount: 1 })).json.code).toBe('ALREADY_VOIDED');
+  });
+  it('filtra por estado, proveedor y vencimiento', async () => {
+    const s = await supplier();
+    const a = (await purchase(s.id, { dueDate: '2020-01-01' })).json;
+    const b = (await purchase(s.id)).json;
+    await pay(b.id, { amount: 121 });
+    const ids = async (q: string) => (await api(`/api/purchases/invoices?supplierId=${s.id}&${q}`, { auth: adm })).json.map((x: { id: number }) => x.id);
+    expect(await ids('status=VENCIDA')).toEqual([a.id]);
+    expect(await ids('status=PAGADA')).toEqual([b.id]);
+    expect(await ids('status=PENDIENTE')).toEqual([a.id]);
+  });
+  it('concilia un cargo del banco con la factura del proveedor y lo deshace', async () => {
+    const s = await supplier({ name: `Ferretería Zaragoza ${rnd()}` });
+    const p = (await purchase(s.id, { number: `FV-${rnd().toUpperCase()}` })).json; // 121
+    const e = await imp(`Fecha;Concepto;Importe\n10/03/2026;TRANSFERENCIA ${p.number} ${rnd()};-121,00\n`);
+    const tx = await txOf(e.id);
+    const sug = (await api(`/api/bank/transactions/${tx.id}/purchase-suggestions`, { auth: adm })).json;
+    expect(sug.candidates[0]).toMatchObject({ purchaseId: p.id, byNumber: true, sameAmount: true });
+    expect((await api(`/api/bank/transactions/${tx.id}/reconcile`, { method: 'POST', auth: adm, body: { invoiceId: 1 } })).json.code).toBe('NOT_A_CREDIT');
+    const rc = await api(`/api/bank/transactions/${tx.id}/reconcile-purchase`, { method: 'POST', auth: adm, body: { purchaseId: p.id } });
+    expect(rc.json).toMatchObject({ status: 'CONCILIADO' });
+    const after = await get(p.id);
+    expect(after.payment.status).toBe('PAGADA');
+    expect(after.payments[0]).toMatchObject({ method: 'TRANSFERENCIA' });
+    expect((await api(`/api/bank/transactions/${tx.id}/reconcile-purchase`, { method: 'POST', auth: adm, body: { purchaseId: p.id } })).json.code).toBe('NOT_PENDING');
+    expect((await api(`/api/bank/transactions/${tx.id}/unreconcile`, { method: 'POST', auth: adm })).status).toBe(204);
+    expect((await get(p.id)).payment.status).toBe('PENDIENTE');
+    expect((await api(`/api/bank/transactions?importId=${e.id}`, { auth: adm })).json[0]).toMatchObject({ status: 'PENDIENTE', supplierPaymentId: null });
+  });
+  it('no concilia ingresos con compras ni cargos mayores que lo pendiente, y anular el pago libera el cargo', async () => {
+    const s = await supplier();
+    const p = (await purchase(s.id, { number: `FW-${rnd().toUpperCase()}`, subtotal: 10, taxTotal: 2.1 })).json; // 12,10
+    const e = await imp(`Fecha;Concepto;Importe\n10/03/2026;Cargo ${p.number} ${rnd()};-50,00\n10/03/2026;Ingreso ${rnd()};12,10\n`);
+    const [debit, credit] = (await api(`/api/bank/transactions?importId=${e.id}`, { auth: adm })).json.sort((a: { amount: string }, b: { amount: string }) => Number(a.amount) - Number(b.amount));
+    expect((await api(`/api/bank/transactions/${debit.id}/reconcile-purchase`, { method: 'POST', auth: adm, body: { purchaseId: p.id } })).json.code).toBe('EXCEEDS_BALANCE');
+    expect((await api(`/api/bank/transactions/${credit.id}/reconcile-purchase`, { method: 'POST', auth: adm, body: { purchaseId: p.id } })).json.code).toBe('NOT_A_DEBIT');
+    const e2 = await imp(`Fecha;Concepto;Importe\n11/03/2026;Pago ${p.number} ${rnd()};-12,10\n`);
+    const tx = await txOf(e2.id);
+    await api(`/api/bank/transactions/${tx.id}/reconcile-purchase`, { method: 'POST', auth: adm, body: { purchaseId: p.id } });
+    const pid = (await get(p.id)).payments[0].id;
+    await api(`/api/purchases/payments/${pid}/void`, { method: 'POST', auth: adm, body: { reason: 'Era de otro proveedor' } });
+    expect((await api(`/api/bank/transactions?importId=${e2.id}`, { auth: adm })).json[0]).toMatchObject({ status: 'PENDIENTE', supplierPaymentId: null });
+  });
+});

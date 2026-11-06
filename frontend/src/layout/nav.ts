@@ -1,5 +1,5 @@
 import type { IconType } from 'react-icons'
-import { FaUniversity, FaMoneyCheckAlt, FaCashRegister, FaFileInvoiceDollar, FaClipboardCheck, FaPlusCircle, FaCog, FaHome, FaBoxes, FaCubes, FaDollarSign, FaTruck, FaWarehouse, FaServer, FaSlidersH, FaTools, FaUserAlt, FaUsers, FaWrench } from 'react-icons/fa'
+import { FaShoppingCart, FaUniversity, FaMoneyCheckAlt, FaCashRegister, FaFileInvoiceDollar, FaClipboardCheck, FaPlusCircle, FaCog, FaHome, FaBoxes, FaCubes, FaDollarSign, FaTruck, FaWarehouse, FaServer, FaSlidersH, FaTools, FaUserAlt, FaUsers, FaWrench } from 'react-icons/fa'
 import { MdOutlineMarkEmailRead } from 'react-icons/md'
 
 export type NavItem = {
@@ -33,6 +33,7 @@ export const STAFF_NAV: (NavItem | NavGroup)[] = [
       { to: '/admin/pricelist', label: 'Lista de precios', icon: FaDollarSign, can: 'pricelist:read' },
       { to: '/admin/stock', label: 'Stock', icon: FaWarehouse, can: 'stock:read' },
       { to: '/admin/brand-orders', label: 'Pedidos a marcas', icon: FaTruck, can: 'brandorder:read' },
+      { to: '/admin/purchases', label: 'Compras', icon: FaShoppingCart, can: 'purchase:read' },
       { to: '/admin/sepa', label: 'Remesas SEPA', icon: FaMoneyCheckAlt, can: 'sepa:read' },
       { to: '/admin/bank', label: 'Banco', icon: FaUniversity, can: 'bank:read' },
       { to: '/admin/emails', label: 'Correos', icon: MdOutlineMarkEmailRead, can: 'emaillog:read' },

@@ -11,7 +11,9 @@ const STATUS = { PENDIENTE: 'Pendiente', CONCILIADO: 'Conciliado', IGNORADO: 'Ig
 type Tx = {
   id: number; bookedAt: string; amount: string; concept: string; status: keyof typeof STATUS; ignoreReason: string | null
   payment: { id: number; invoice: { id: number; fullNumber: string; customer: { name: string } } } | null
+  supplierPayment: { id: number; purchaseInvoice: { id: number; number: string; supplier: { name: string } } } | null
 }
+type PCand = { purchaseId: number; number: string; supplier: string; due: string; byNumber: boolean; sameAmount: boolean; byName: boolean }
 type Candidate = { invoiceId: number; fullNumber: string; customer: string; due: string; byNumber: boolean; sameAmount: boolean; byName: boolean }
 type Imp = { id: number; filename: string; format: string; total: number; added: number; createdAt: string; user: { firstName: string; lastName: string } }
 
@@ -21,7 +23,34 @@ async function readText(f: File) {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(buf) } catch { return new TextDecoder('iso-8859-1').decode(buf) }
 }
 
+function PurchaseSuggestions({ tx, done }: { tx: Tx; done: () => void }) {
+  const [list, setList] = useState<PCand[] | null>(null)
+  const [error, setError] = useState<ApiError | null>(null)
+  useEffect(() => { api.get<{ candidates: PCand[] }>(`/bank/transactions/${tx.id}/purchase-suggestions`).then((r) => setList(r.data.candidates)).catch((e) => setError(apiError(e))) }, [tx.id])
+  const reconcile = async (purchaseId: number) => {
+    setError(null)
+    try { await api.post(`/bank/transactions/${tx.id}/reconcile-purchase`, { purchaseId }); done() } catch (e) { setError(apiError(e)) }
+  }
+  if (!list) return error ? <p className="error">{error.message}</p> : <Loading compact />
+  return (
+    <div>
+      {!list.length && <p className="muted">Ninguna factura de proveedor pendiente encaja con este cargo. Regístrela en Compras o ignore el movimiento.</p>}
+      <ul>
+        {list.map((c) => (
+          <li key={c.purchaseId}>
+            {c.number} · {c.supplier} · pendiente {eur(c.due)}
+            {c.byNumber && <> <span className="badge">cita el número</span></>}{c.sameAmount && <> <span className="badge">mismo importe</span></>}{c.byName && !c.byNumber && <> <span className="badge">nombre</span></>}
+            {' '}<button type="button" className="secondary" onClick={() => reconcile(c.purchaseId)}>Conciliar con esta</button>
+          </li>
+        ))}
+      </ul>
+      {error && <p className="error">{error.message}</p>}
+    </div>
+  )
+}
+
 function Suggestions({ tx, done }: { tx: Tx; done: () => void }) {
+  if (Number(tx.amount) < 0) return <PurchaseSuggestions tx={tx} done={done} />
   const [list, setList] = useState<Candidate[] | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
   useEffect(() => { api.get<{ candidates: Candidate[] }>(`/bank/transactions/${tx.id}/suggestions`).then((r) => setList(r.data.candidates)).catch((e) => setError(apiError(e))) }, [tx.id])
@@ -113,9 +142,9 @@ export default function BankPage() {
                 <tr>
                   <td>{day(t.bookedAt)}</td><td>{t.concept}</td>
                   <td style={{ color: Number(t.amount) < 0 ? 'var(--danger, #b3261e)' : undefined }}>{eur(t.amount)}</td>
-                  <td><span className="badge">{STATUS[t.status]}</span>{t.payment && <> <Link to={`/invoices/${t.payment.invoice.id}`}>{t.payment.invoice.fullNumber}</Link></>}{t.ignoreReason && <small className="muted"> {t.ignoreReason}</small>}</td>
+                  <td><span className="badge">{STATUS[t.status]}</span>{t.payment && <> <Link to={`/invoices/${t.payment.invoice.id}`}>{t.payment.invoice.fullNumber}</Link></>}{t.supplierPayment && <> {t.supplierPayment.purchaseInvoice.supplier.name} · {t.supplierPayment.purchaseInvoice.number}</>}{t.ignoreReason && <small className="muted"> {t.ignoreReason}</small>}</td>
                   <td className="actions">
-                    {write && t.status === 'PENDIENTE' && Number(t.amount) > 0 && <button className="link" onClick={() => setOpen(open === t.id ? null : t.id)}>Conciliar</button>}
+                    {write && t.status === 'PENDIENTE' && <button className="link" onClick={() => setOpen(open === t.id ? null : t.id)}>Conciliar</button>}
                     {write && t.status === 'PENDIENTE' && <button className="link" onClick={() => ignore(t)}>Ignorar</button>}
                     {write && t.status === 'CONCILIADO' && <button className="link" onClick={() => act(() => api.post(`/bank/transactions/${t.id}/unreconcile`))}>Deshacer</button>}
                     {write && t.status === 'IGNORADO' && <button className="link" onClick={() => act(() => api.post(`/bank/transactions/${t.id}/unignore`))}>Recuperar</button>}

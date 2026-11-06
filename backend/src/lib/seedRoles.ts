@@ -15,9 +15,11 @@ const PAYMENTS = ['payment:read', 'payment:write'];
 const BANK = ['bank:read', 'bank:write'];
 // Remesas SEPA (RN-57): manejan IBAN de clientes y generan el archivo de cobro, solo ADMIN.
 const SEPA = ['sepa:read', 'sepa:write'];
+// Compras (RN-58): facturas de proveedores y sus pagos, solo ADMIN.
+const PURCHASES = ['purchase:read', 'purchase:write'];
 const INVOICE_ALL = [...INVOICE_DRAFT, 'invoice:issue', ...PAYMENTS];
 const GRANTS: Record<string, string[]> = {
-  ADMIN: ['user:read', 'user:create', 'user:update', ...CUSTOMER_TOOL, 'repair:read', 'repair:create', 'repair:attach', 'repair:transition', 'diagnosis:create', 'quote:read', 'quote:write', 'part:read', 'part:write', 'audit:read', 'emaillog:read', 'emaillog:retry', 'dashboard:read', 'settings:read', 'settings:update', 'repair:accounting', 'customer:export', ...PRICELIST_ADMIN, ...STOCK_WRITE, ...ORDERS, ...INVOICE_ALL, ...BANK, ...SEPA],
+  ADMIN: ['user:read', 'user:create', 'user:update', ...CUSTOMER_TOOL, 'repair:read', 'repair:create', 'repair:attach', 'repair:transition', 'diagnosis:create', 'quote:read', 'quote:write', 'part:read', 'part:write', 'audit:read', 'emaillog:read', 'emaillog:retry', 'dashboard:read', 'settings:read', 'settings:update', 'repair:accounting', 'customer:export', ...PRICELIST_ADMIN, ...STOCK_WRITE, ...ORDERS, ...INVOICE_ALL, ...BANK, ...SEPA, ...PURCHASES],
   RECEPCION: [...CUSTOMER_TOOL, 'repair:read', 'repair:create', 'repair:attach', 'repair:transition', 'quote:read', 'part:read', 'dashboard:read', 'repair:accounting', 'pricelist:read', ...STOCK_WRITE, ...ORDERS, ...INVOICE_DRAFT, ...PAYMENTS],
   TECNICO: ['customer:read', 'tool:read', 'repair:read', 'repair:attach', 'repair:transition', 'diagnosis:create', 'quote:read', 'quote:write', 'part:read', 'part:write', 'dashboard:read', 'pricelist:read', 'stock:read'],
   CLIENTE: [],

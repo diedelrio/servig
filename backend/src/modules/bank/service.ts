@@ -6,11 +6,13 @@ import { parseBankFile } from '../../lib/bankFormats.js';
 import { HttpError } from '../../lib/http.js';
 import { prisma } from '../../lib/prisma.js';
 import { register, summaries, voidPayment } from '../invoices/payments.js';
+import { openPurchases, registerPayment, voidSupplierPayment } from '../purchases/service.js';
 
 const D = Prisma.Decimal;
 
 export const importSchema = z.object({ filename: z.string().trim().min(1).max(200), content: z.string().min(10).max(5_000_000) });
 export const reconcileSchema = z.object({ invoiceId: z.number().int().positive(), method: z.enum(['TRANSFERENCIA', 'SEPA', 'TARJETA']).optional() });
+export const reconcilePurchaseSchema = z.object({ purchaseId: z.number().int().positive(), method: z.enum(['TRANSFERENCIA', 'SEPA', 'TARJETA', 'EFECTIVO']).optional() });
 export const ignoreSchema = z.object({ reason: z.string().trim().min(3, 'Indique el motivo').max(300) });
 
 /** Importa un extracto: no repite el mismo archivo ni los movimientos que ya estaban de un extracto anterior que se solape. */
@@ -46,7 +48,10 @@ export async function listTransactions(q: { status?: string; importId?: number; 
       ...(text ? { OR: [{ concept: { contains: text, mode: 'insensitive' } }, { reference: { contains: text, mode: 'insensitive' } }] } : {}),
     },
     orderBy: [{ bookedAt: 'desc' }, { id: 'desc' }], take: 500,
-    include: { payment: { select: { id: true, invoice: { select: { id: true, fullNumber: true, customer: { select: { name: true } } } } } } },
+    include: {
+      payment: { select: { id: true, invoice: { select: { id: true, fullNumber: true, customer: { select: { name: true } } } } } },
+      supplierPayment: { select: { id: true, purchaseInvoice: { select: { id: true, number: true, supplier: { select: { name: true } } } } } },
+    },
   });
 }
 
@@ -91,10 +96,50 @@ export async function reconcile(userId: number, txId: number, invoiceId: number,
   return prisma.bankTransaction.findUniqueOrThrow({ where: { id: txId } });
 }
 
-/** Deshace la conciliación: anula el cobro (que devuelve el movimiento a pendiente). */
+/** Facturas de proveedor que podría estar pagando un cargo: por el número citado, el importe y el nombre del proveedor. */
+export async function purchaseSuggestions(txId: number) {
+  const tx = await prisma.bankTransaction.findUnique({ where: { id: txId } });
+  if (!tx) throw new HttpError(404, 'Movimiento no encontrado');
+  if (tx.amount.gte(0)) return { transaction: tx, candidates: [] };
+  const amount = tx.amount.abs(), concept = squash(tx.concept), cwords = new Set(words(tx.concept));
+  const out = [];
+  for (const p of await openPurchases()) {
+    if (amount.gt(p.payment.due)) continue;
+    const byNumber = squash(p.number).length >= 3 && concept.includes(squash(p.number));
+    const sameAmount = amount.eq(p.payment.due);
+    const byName = words(p.supplier.name).some((w) => cwords.has(w));
+    const score = (byNumber ? 4 : 0) + (sameAmount ? 2 : 0) + (byName ? 1 : 0);
+    if (!byNumber && !byName && !sameAmount) continue;
+    out.push({ purchaseId: p.id, number: p.number, supplier: p.supplier.name, due: p.payment.due, score, byNumber, sameAmount, byName });
+  }
+  return { transaction: tx, candidates: out.sort((a, b) => b.score - a.score || b.purchaseId - a.purchaseId).slice(0, 5) };
+}
+
+/** Convierte un cargo del banco en el pago de una factura de proveedor y deja ambos enlazados. */
+export async function reconcilePurchase(userId: number, txId: number, purchaseId: number, method: 'TRANSFERENCIA' | 'SEPA' | 'TARJETA' | 'EFECTIVO' = 'TRANSFERENCIA') {
+  const tx = await prisma.bankTransaction.findUnique({ where: { id: txId } });
+  if (!tx) throw new HttpError(404, 'Movimiento no encontrado');
+  if (tx.status !== 'PENDIENTE') throw new HttpError(409, 'El movimiento ya está tratado', 'NOT_PENDING');
+  if (tx.amount.gte(0)) throw new HttpError(409, 'Solo un cargo puede conciliarse con una factura de proveedor', 'NOT_A_DEBIT');
+  const pay = await registerPayment(userId, purchaseId, { amount: Number(tx.amount.abs().toFixed(2)), method, paidAt: tx.bookedAt.toISOString().slice(0, 10), reference: `Banco: ${tx.concept}`.slice(0, 100) });
+  const claimed = await prisma.bankTransaction.updateMany({ where: { id: txId, status: 'PENDIENTE' }, data: { status: 'CONCILIADO', supplierPaymentId: pay.id } });
+  if (!claimed.count) {
+    await voidSupplierPayment(userId, pay.id, 'Conciliación duplicada');
+    throw new HttpError(409, 'El movimiento ya está tratado', 'NOT_PENDING');
+  }
+  await audit('BANK_RECONCILED_PURCHASE', 'BankTransaction', txId, userId, { purchaseId, supplierPaymentId: pay.id, amount: tx.amount.abs().toFixed(2) });
+  return prisma.bankTransaction.findUniqueOrThrow({ where: { id: txId } });
+}
+
+/** Deshace la conciliación: anula el cobro o el pago (que devuelve el movimiento a pendiente). */
 export async function unreconcile(userId: number, txId: number) {
   const tx = await prisma.bankTransaction.findUnique({ where: { id: txId } });
   if (!tx) throw new HttpError(404, 'Movimiento no encontrado');
+  if (tx.status === 'CONCILIADO' && tx.supplierPaymentId) {
+    await voidSupplierPayment(userId, tx.supplierPaymentId, 'Conciliación bancaria deshecha');
+    await audit('BANK_UNRECONCILED', 'BankTransaction', txId, userId, {});
+    return;
+  }
   if (tx.status !== 'CONCILIADO' || !tx.paymentId) throw new HttpError(409, 'El movimiento no está conciliado', 'NOT_RECONCILED');
   await voidPayment(userId, tx.paymentId, 'Conciliación bancaria deshecha');
   await audit('BANK_UNRECONCILED', 'BankTransaction', txId, userId, {});

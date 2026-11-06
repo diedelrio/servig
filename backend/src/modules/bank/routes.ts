@@ -17,6 +17,8 @@ bankRouter.get('/transactions', requirePermission('bank:read'), async (req, res)
 });
 bankRouter.get('/transactions/:id/suggestions', requirePermission('bank:read'), async (req, res) => { res.json(await s.suggestions(id(req.params.id))); });
 bankRouter.post('/transactions/:id/reconcile', requirePermission('bank:write'), validate(s.reconcileSchema), async (req, res) => { res.json(await s.reconcile(req.user!.id, id(req.params.id), req.body.invoiceId, req.body.method)); });
+bankRouter.get('/transactions/:id/purchase-suggestions', requirePermission('bank:read'), async (req, res) => { res.json(await s.purchaseSuggestions(id(req.params.id))); });
+bankRouter.post('/transactions/:id/reconcile-purchase', requirePermission('bank:write'), validate(s.reconcilePurchaseSchema), async (req, res) => { res.json(await s.reconcilePurchase(req.user!.id, id(req.params.id), req.body.purchaseId, req.body.method)); });
 bankRouter.post('/transactions/:id/unreconcile', requirePermission('bank:write'), async (req, res) => { await s.unreconcile(req.user!.id, id(req.params.id)); res.status(204).end(); });
 bankRouter.post('/transactions/:id/ignore', requirePermission('bank:write'), validate(s.ignoreSchema), async (req, res) => { await s.ignore(req.user!.id, id(req.params.id), req.body.reason); res.status(204).end(); });
 bankRouter.post('/transactions/:id/unignore', requirePermission('bank:write'), async (req, res) => { await s.unignore(req.user!.id, id(req.params.id)); res.status(204).end(); });

@@ -74,27 +74,29 @@ model User {
   role              Role       @relation(fields: [roleId], references: [id])
   createdAt         DateTime   @default(now())
 
-  emailTokens     EmailVerificationToken[]
-  resetTokens     PasswordResetToken[]
-  refreshTokens   RefreshToken[]
-  repairsReceived Repair[]
-  statusChanges   RepairStatusHistory[]
-  attachments     Attachment[]
-  toolInvoices    ToolInvoice[]
-  diagnoses       Diagnosis[]
-  quotesCreated   QuoteVersion[]           @relation("QuoteCreatedBy")
-  invoicesCreated Invoice[]                @relation("InvoiceCreatedBy")
-  invoicesIssued  Invoice[]                @relation("InvoiceIssuedBy")
-  paymentsCreated Payment[]                @relation("PaymentCreatedBy")
-  paymentsVoided  Payment[]                @relation("PaymentVoidedBy")
-  bankImports     BankImport[]
-  quotesSent      QuoteVersion[]           @relation("QuoteSentBy")
-  customer        Customer?                @relation(fields: [customerId], references: [id])
-  customerId      Int?
-  quoteApprovals  QuoteApproval[]
-  sparePartsAdded RepairSparePart[]
-  sepaMandates    SepaMandate[]
-  sepaBatches     SepaBatch[]
+  emailTokens             EmailVerificationToken[]
+  resetTokens             PasswordResetToken[]
+  refreshTokens           RefreshToken[]
+  repairsReceived         Repair[]
+  statusChanges           RepairStatusHistory[]
+  attachments             Attachment[]
+  toolInvoices            ToolInvoice[]
+  diagnoses               Diagnosis[]
+  quotesCreated           QuoteVersion[]           @relation("QuoteCreatedBy")
+  invoicesCreated         Invoice[]                @relation("InvoiceCreatedBy")
+  invoicesIssued          Invoice[]                @relation("InvoiceIssuedBy")
+  paymentsCreated         Payment[]                @relation("PaymentCreatedBy")
+  paymentsVoided          Payment[]                @relation("PaymentVoidedBy")
+  bankImports             BankImport[]
+  purchasesCreated        PurchaseInvoice[]        @relation("PurchaseCreatedBy")
+  supplierPaymentsCreated SupplierPayment[]        @relation("SupplierPaymentCreatedBy")
+  quotesSent              QuoteVersion[]           @relation("QuoteSentBy")
+  customer                Customer?                @relation(fields: [customerId], references: [id])
+  customerId              Int?
+  quoteApprovals          QuoteApproval[]
+  sparePartsAdded         RepairSparePart[]
+  sepaMandates            SepaMandate[]
+  sepaBatches             SepaBatch[]
 }
 
 model EmailVerificationToken {
@@ -966,19 +968,22 @@ model BankImport {
 
 /// Movimiento del extracto: importe con signo (positivo = ingreso). dedupeKey evita repetirlo si dos extractos se solapan.
 model BankTransaction {
-  id           Int          @id @default(autoincrement())
-  importId     Int
-  import       BankImport   @relation(fields: [importId], references: [id])
-  bookedAt     DateTime     @db.Date
-  amount       Decimal      @db.Decimal(12, 2)
-  concept      String       @db.VarChar(500)
-  reference    String?      @db.VarChar(100)
-  dedupeKey    String       @unique @db.VarChar(40)
-  status       BankTxStatus @default(PENDIENTE)
-  paymentId    Int?         @unique
-  payment      Payment?     @relation(fields: [paymentId], references: [id])
-  ignoreReason String?      @db.VarChar(300)
-  createdAt    DateTime     @default(now())
+  id                Int              @id @default(autoincrement())
+  importId          Int
+  import            BankImport       @relation(fields: [importId], references: [id])
+  bookedAt          DateTime         @db.Date
+  amount            Decimal          @db.Decimal(12, 2)
+  concept           String           @db.VarChar(500)
+  reference         String?          @db.VarChar(100)
+  dedupeKey         String           @unique @db.VarChar(40)
+  status            BankTxStatus     @default(PENDIENTE)
+  paymentId         Int?             @unique
+  payment           Payment?         @relation(fields: [paymentId], references: [id])
+  /// Cargo del banco conciliado con el pago de una factura de proveedor.
+  supplierPaymentId Int?             @unique
+  supplierPayment   SupplierPayment? @relation(fields: [supplierPaymentId], references: [id])
+  ignoreReason      String?          @db.VarChar(300)
+  createdAt         DateTime         @default(now())
 
   @@index([importId])
   @@index([status])
@@ -1051,4 +1056,64 @@ model SepaBatchItem {
   @@index([batchId])
   @@index([invoiceId])
   @@index([mandateId])
+}
+
+/// Proveedor al que se le compra o paga (no confundir con las marcas del catálogo de herramientas).
+model Supplier {
+  id        Int               @id @default(autoincrement())
+  name      String            @db.VarChar(150)
+  taxId     String?           @unique @db.VarChar(20)
+  email     String?           @db.VarChar(150)
+  phone     String?           @db.VarChar(40)
+  iban      String?           @db.VarChar(34)
+  notes     String?           @db.VarChar(500)
+  active    Boolean           @default(true)
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+  invoices  PurchaseInvoice[]
+}
+
+/// Factura recibida de un proveedor. Los importes son los de su factura: no se recalculan.
+model PurchaseInvoice {
+  id          Int               @id @default(autoincrement())
+  supplierId  Int
+  supplier    Supplier          @relation(fields: [supplierId], references: [id])
+  /// Número que le puso el proveedor; con el proveedor identifica la factura y evita registrarla dos veces.
+  number      String            @db.VarChar(60)
+  issuedAt    DateTime          @db.Date
+  dueDate     DateTime?         @db.Date
+  category    String?           @db.VarChar(40)
+  /// Base imponible, cuota de IVA y retención de IRPF (si la hay); a pagar = base + IVA − retención.
+  subtotal    Decimal           @db.Decimal(12, 2)
+  taxTotal    Decimal           @db.Decimal(12, 2)
+  withholding Decimal           @default(0) @db.Decimal(12, 2)
+  total       Decimal           @db.Decimal(12, 2)
+  notes       String?           @db.VarChar(500)
+  createdById Int
+  createdBy   User              @relation("PurchaseCreatedBy", fields: [createdById], references: [id])
+  createdAt   DateTime          @default(now())
+  voidedAt    DateTime?
+  voidReason  String?           @db.VarChar(300)
+  payments    SupplierPayment[]
+
+  @@unique([supplierId, number])
+  @@index([issuedAt])
+}
+
+model SupplierPayment {
+  id                Int              @id @default(autoincrement())
+  purchaseInvoiceId Int
+  purchaseInvoice   PurchaseInvoice  @relation(fields: [purchaseInvoiceId], references: [id])
+  amount            Decimal          @db.Decimal(12, 2)
+  method            PaymentMethod
+  paidAt            DateTime         @db.Date
+  reference         String?          @db.VarChar(100)
+  createdById       Int
+  createdBy         User             @relation("SupplierPaymentCreatedBy", fields: [createdById], references: [id])
+  createdAt         DateTime         @default(now())
+  voidedAt          DateTime?
+  voidReason        String?          @db.VarChar(300)
+  bankTransaction   BankTransaction?
+
+  @@index([purchaseInvoiceId])
 }
