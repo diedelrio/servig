@@ -16,6 +16,7 @@ import { authRouter } from './modules/auth/routes.js';
 import { usersRouter } from './modules/users/routes.js';
 import { customersRouter, toolsRouter } from './modules/customers/routes.js';
 import { repairsRouter } from './modules/repairs/routes.js';
+import { bankRouter } from './modules/bank/routes.js';
 import { invoicesRouter } from './modules/invoices/routes.js';
 import { quotesRouter } from './modules/quotes/routes.js';
 import { publicQuoteRouter } from './modules/quotes/publicRoutes.js';
@@ -47,6 +48,8 @@ app.use((req, res, next) => (EMBEDDABLE_PATHS.has(req.path) ? embeddableHeaders 
 app.use(cors({ origin: env.frontendUrl, credentials: true }));
 // El pedido público puede llevar la factura (base64): tope de cuerpo mayor que el resto de la API, con el límite por IP aplicado antes de leerlo.
 app.post('/api/public/requests', limit(10, 60), express.json({ limit: '8mb' }));
+// Los extractos del banco pueden pesar varios MB.
+app.post('/api/bank/imports', express.json({ limit: '6mb' }));
 app.use(express.json());
 app.use(cookieParser());
 app.use(rejectNul);
@@ -81,6 +84,7 @@ app.use('/api/users', usersRouter);
 app.use('/api/customers', customersRouter);
 app.use('/api/tools', toolsRouter);
 app.use('/api/invoices', invoicesRouter);
+app.use('/api/bank', bankRouter);
 app.use('/api/repairs', repairsRouter);
 app.use('/api/repairs', quotesRouter);
 app.use('/api/repairs', repairPartsRouter);

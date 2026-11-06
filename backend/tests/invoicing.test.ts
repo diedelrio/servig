@@ -10,6 +10,7 @@ const { hashPassword } = await import('../src/lib/security.js');
 const { invalidateSettings } = await import('../src/lib/settings.js');
 const { recordHash, madridTimestamp, expeditionDate } = await import('../src/lib/verifactu.js');
 const { totalsOf } = await import('../src/modules/invoices/service.js');
+const bank = await import('../src/lib/bankFormats.js');
 
 let server: Server;
 let base: string;
@@ -363,5 +364,117 @@ describe('cobros', () => {
     const inv = (await issue(d.json.id)).json;
     expect(inv.payment.overdue).toBe(true);
     expect((await api(`/api/invoices?customerId=${inv.customerId}&payment=VENCIDA`, { auth: rec })).json).toHaveLength(1);
+  });
+});
+
+describe('extracto del banco (RN-56)', () => {
+  const { parseNorma43, parseBankCsv, parseBankFile } = bank;
+  const total = async (id: number) => (await api(`/api/invoices/${id}`, { auth: rec })).json;
+  const n43 = (rows: { ymd: string; key: 1 | 2; cents: number; ref?: string; concept: string }[]) => [
+    `11${'2100'}${'0001'}${'0200012345'}${'260101'}${'260131'}`.padEnd(80, ' '),
+    ...rows.flatMap((r) => [
+      `22    0001${r.ymd}${r.ymd}01001${r.key}${String(r.cents).padStart(14, '0')}${'0000000001'}${(r.ref ?? '').padEnd(12, ' ')}`.padEnd(80, ' '),
+      `2301${r.concept}`.padEnd(80, ' '),
+    ]),
+    `33${'2100'}${'0001'}${'0200012345'}`.padEnd(80, ' '), '88' + '9'.repeat(18),
+  ].join('\n');
+  const importFile = (content: string, filename = 'extracto.csv', token = adm) => api('/api/bank/imports', { method: 'POST', auth: token, body: { filename, content } });
+  const uniqueNote = () => `Ref${rnd()}`;
+
+  it('lee la Norma 43: fechas, signo, importes y conceptos', () => {
+    const rows = parseNorma43(n43([{ ymd: '260310', key: 2, cents: 12100, ref: 'ABC', concept: 'TRANSFERENCIA DE JUAN PEREZ FACT F-2026-000012' }, { ymd: '260311', key: 1, cents: 4550, concept: 'RECIBO LUZ' }]));
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ bookedAt: '2026-03-10', amount: '121.00', reference: 'ABC' });
+    expect(rows[0].concept).toContain('F-2026-000012');
+    expect(rows[1]).toMatchObject({ bookedAt: '2026-03-11', amount: '-45.50' });
+    expect(parseBankFile(n43([{ ymd: '260310', key: 2, cents: 100, concept: 'X' }])).format).toBe('N43');
+    expect(() => parseNorma43('hola')).toThrow(/Norma 43/);
+  });
+  it('lee CSV de distintos bancos: separador, fechas, importes y columnas Debe/Haber', () => {
+    const a = parseBankCsv('Fecha;Concepto;Importe\n10/03/2026;Transferencia Juan;1.234,56\n11/03/2026;Recibo luz;-45,5\n');
+    expect(a.map((r) => [r.bookedAt, r.amount])).toEqual([['2026-03-10', '1234.56'], ['2026-03-11', '-45.50']]);
+    const b = parseBankCsv('"Fecha operación","Descripción","Debe","Haber"\n"2026-03-10","Pago cliente","","300.00"\n"2026-03-12","Comisión","2,10",""\n');
+    expect(b.map((r) => r.amount)).toEqual(['300.00', '-2.10']);
+    const c = parseBankCsv('Cuenta ES00 0000;;\nFecha,Concepto,Importe\n05/04/26,Ingreso,"1,000.50"\n');
+    expect(c[0]).toMatchObject({ bookedAt: '2026-04-05', amount: '1000.50' });
+    expect(() => parseBankCsv('a;b\n1;2')).toThrow(/columnas/);
+    expect(() => parseBankCsv('Fecha;Importe\nayer;mucho')).toThrow(/Línea 2/);
+  });
+  it('importa un extracto sin repetirlo ni duplicar movimientos de uno que se solape', async () => {
+    const note = uniqueNote();
+    const f1 = `Fecha;Concepto;Importe\n10/03/2026;Pago ${note};100,00\n11/03/2026;Cargo ${note};-20,00\n`;
+    const r = await importFile(f1);
+    expect(r.status).toBe(201);
+    expect(r.json).toMatchObject({ total: 2, added: 2, duplicates: 0, format: 'CSV' });
+    expect((await importFile(f1)).json.code).toBe('ALREADY_IMPORTED');
+    const r2 = await importFile(`${f1}12/03/2026;Otro ${note};5,00\n`);
+    expect(r2.json).toMatchObject({ total: 3, added: 1, duplicates: 2 });
+    expect((await api(`/api/bank/transactions?q=${note}`, { auth: adm })).json).toHaveLength(3);
+    expect((await importFile('Fecha;Importe\nx;y', 'malo.csv')).json.code).toBe('BANK_FILE_INVALID');
+    expect((await importFile(f1, 'x.csv', rec)).status).toBe(403);
+  });
+  it('dos cargos idénticos el mismo día no se confunden con duplicados', async () => {
+    const note = uniqueNote();
+    const r = await importFile(`Fecha;Concepto;Importe\n10/03/2026;Café ${note};-2,00\n10/03/2026;Café ${note};-2,00\n`);
+    expect(r.json).toMatchObject({ total: 2, added: 2 });
+  });
+  it('sugiere la factura por número, importe y nombre, y la concilia creando el cobro', async () => {
+    const inv = await issued(undefined, [{ description: 'Pieza', quantity: 1, unitPrice: 100, taxRate: 21 }]); // 121
+    const note = uniqueNote();
+    const imp = (await importFile(`Fecha;Concepto;Importe\n10/03/2026;TRANSF ${inv.fullNumber} ${note};121,00\n10/03/2026;Ingreso sin datos ${note};7,00\n`)).json;
+    const txs = (await api(`/api/bank/transactions?importId=${imp.id}`, { auth: adm })).json;
+    const tx = txs.find((t: { amount: string }) => Number(t.amount) === 121);
+    const s = (await api(`/api/bank/transactions/${tx.id}/suggestions`, { auth: adm })).json;
+    expect(s.candidates[0]).toMatchObject({ invoiceId: inv.id, byNumber: true, sameAmount: true });
+    const none = txs.find((t: { amount: string }) => Number(t.amount) === 7);
+    expect((await api(`/api/bank/transactions/${none.id}/suggestions`, { auth: adm })).json.candidates.some((c: { invoiceId: number }) => c.invoiceId === inv.id)).toBe(false);
+
+    const rc = await api(`/api/bank/transactions/${tx.id}/reconcile`, { method: 'POST', auth: adm, body: { invoiceId: inv.id } });
+    expect(rc.status).toBe(200);
+    expect(rc.json).toMatchObject({ status: 'CONCILIADO' });
+    const after = await total(inv.id);
+    expect(after.payment.status).toBe('COBRADA');
+    expect(after.payments[0]).toMatchObject({ method: 'TRANSFERENCIA' });
+    expect(Number(after.payments[0].amount)).toBe(121);
+    expect((await api(`/api/bank/transactions/${tx.id}/reconcile`, { method: 'POST', auth: adm, body: { invoiceId: inv.id } })).json.code).toBe('NOT_PENDING');
+
+    expect((await api(`/api/bank/transactions/${tx.id}/unreconcile`, { method: 'POST', auth: adm })).status).toBe(204);
+    expect((await total(inv.id)).payment.status).toBe('PENDIENTE');
+    expect((await api(`/api/bank/transactions?importId=${imp.id}&status=PENDIENTE`, { auth: adm })).json).toHaveLength(2);
+  });
+  it('anular el cobro desde la factura devuelve el movimiento a pendiente', async () => {
+    const inv = await issued(undefined, [{ description: 'Pieza', quantity: 1, unitPrice: 10, taxRate: 21 }]); // 12,10
+    const imp = (await importFile(`Fecha;Concepto;Importe\n10/03/2026;Pago ${inv.fullNumber} ${uniqueNote()};12,10\n`)).json;
+    const tx = (await api(`/api/bank/transactions?importId=${imp.id}`, { auth: adm })).json[0];
+    await api(`/api/bank/transactions/${tx.id}/reconcile`, { method: 'POST', auth: adm, body: { invoiceId: inv.id } });
+    const p = (await total(inv.id)).payments[0];
+    await api(`/api/invoices/payments/${p.id}/void`, { method: 'POST', auth: adm, body: { reason: 'Se concilió con la factura equivocada' } });
+    expect((await api(`/api/bank/transactions?importId=${imp.id}`, { auth: adm })).json[0]).toMatchObject({ status: 'PENDIENTE', paymentId: null });
+  });
+  it('no concilia cargos, importes mayores que lo pendiente ni facturas ya cobradas', async () => {
+    const inv = await issued(undefined, [{ description: 'Pieza', quantity: 1, unitPrice: 10, taxRate: 21 }]); // 12,10
+    const imp = (await importFile(`Fecha;Concepto;Importe\n10/03/2026;Cargo ${uniqueNote()};-12,10\n10/03/2026;Demasiado ${uniqueNote()};50,00\n`)).json;
+    const [a, b] = (await api(`/api/bank/transactions?importId=${imp.id}`, { auth: adm })).json.sort((x: { amount: string }, y: { amount: string }) => Number(x.amount) - Number(y.amount));
+    expect((await api(`/api/bank/transactions/${a.id}/reconcile`, { method: 'POST', auth: adm, body: { invoiceId: inv.id } })).json.code).toBe('NOT_A_CREDIT');
+    expect((await api(`/api/bank/transactions/${b.id}/reconcile`, { method: 'POST', auth: adm, body: { invoiceId: inv.id } })).json.code).toBe('EXCEEDS_BALANCE');
+    expect((await api(`/api/bank/transactions/${a.id}/suggestions`, { auth: adm })).json.candidates).toEqual([]);
+  });
+  it('concilia sola solo lo inequívoco: número de factura e importe exacto', async () => {
+    const sure = await issued(undefined, [{ description: 'Pieza', quantity: 1, unitPrice: 100, taxRate: 21 }]);
+    const other = await issued(undefined, [{ description: 'Pieza', quantity: 1, unitPrice: 100, taxRate: 21 }]);
+    const note = uniqueNote();
+    const imp = (await importFile(`Fecha;Concepto;Importe\n10/03/2026;Pago ${sure.fullNumber} ${note};121,00\n10/03/2026;Pago sin número ${note};121,00\n10/03/2026;Parcial ${other.fullNumber} ${note};50,00\n`)).json;
+    const r = await api(`/api/bank/auto-reconcile?importId=${imp.id}`, { method: 'POST', auth: adm });
+    expect(r.json).toEqual({ reviewed: 3, reconciled: 1 });
+    expect((await total(sure.id)).payment.status).toBe('COBRADA');
+    expect((await total(other.id)).payment.status).toBe('PENDIENTE');
+  });
+  it('permite ignorar un movimiento con motivo y recuperarlo', async () => {
+    const imp = (await importFile(`Fecha;Concepto;Importe\n10/03/2026;Comisión ${uniqueNote()};-3,00\n`)).json;
+    const tx = (await api(`/api/bank/transactions?importId=${imp.id}`, { auth: adm })).json[0];
+    expect((await api(`/api/bank/transactions/${tx.id}/ignore`, { method: 'POST', auth: adm, body: { reason: '' } })).status).toBe(400);
+    expect((await api(`/api/bank/transactions/${tx.id}/ignore`, { method: 'POST', auth: adm, body: { reason: 'Comisión bancaria' } })).status).toBe(204);
+    expect((await api(`/api/bank/transactions/${tx.id}/ignore`, { method: 'POST', auth: adm, body: { reason: 'Otra vez' } })).json.code).toBe('NOT_PENDING');
+    expect((await api(`/api/bank/transactions/${tx.id}/unignore`, { method: 'POST', auth: adm })).status).toBe(204);
   });
 });

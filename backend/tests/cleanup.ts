@@ -7,6 +7,10 @@ import type { PrismaClient } from '@prisma/client';
 export async function cleanup(prisma: PrismaClient, domain: string) {
   const users = await prisma.user.findMany({ where: { email: { endsWith: domain } }, select: { id: true } });
   const uIds = users.map((u) => u.id);
+  // Extractos importados por estos usuarios (los movimientos conciliados apuntan a cobros: se sueltan antes de borrarlos).
+  await prisma.bankTransaction.updateMany({ where: { import: { userId: { in: uIds } } }, data: { paymentId: null, status: 'PENDIENTE' } });
+  await prisma.bankTransaction.deleteMany({ where: { import: { userId: { in: uIds } } } });
+  await prisma.bankImport.deleteMany({ where: { userId: { in: uIds } } });
   const customers = await prisma.customer.findMany({ where: { email: { endsWith: domain } }, select: { id: true } });
   const repairs = await prisma.repair.findMany({
     where: { OR: [{ customerId: { in: customers.map((c) => c.id) } }, { receivedById: { in: uIds } }] },
@@ -18,6 +22,7 @@ export async function cleanup(prisma: PrismaClient, domain: string) {
   // Las facturas emitidas están protegidas por un trigger; solo aquí, dentro de esta transacción, se levanta la protección.
   const inv = { OR: [{ customerId: { in: cIds } }, { repairId: { in: rIds } }] };
   if (await prisma.invoice.count({ where: inv })) {
+    await prisma.bankTransaction.updateMany({ where: { payment: { invoice: inv } }, data: { paymentId: null, status: 'PENDIENTE' } });
     await prisma.payment.deleteMany({ where: { invoice: inv } });
     await prisma.$transaction([
       prisma.$executeRaw`SELECT set_config('servig.purge', 'on', true)`,

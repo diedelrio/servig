@@ -87,6 +87,7 @@ model User {
   invoicesIssued  Invoice[]                @relation("InvoiceIssuedBy")
   paymentsCreated Payment[]                @relation("PaymentCreatedBy")
   paymentsVoided  Payment[]                @relation("PaymentVoidedBy")
+  bankImports     BankImport[]
   quotesSent      QuoteVersion[]           @relation("QuoteSentBy")
   customer        Customer?                @relation(fields: [customerId], references: [id])
   customerId      Int?
@@ -917,22 +918,64 @@ enum PaymentMethod {
 
 /// Cobro de una factura. No se borra: un error se corrige anulándolo con motivo, y queda constancia de ambos.
 model Payment {
-  id          Int           @id @default(autoincrement())
-  invoiceId   Int
-  invoice     Invoice       @relation(fields: [invoiceId], references: [id])
-  amount      Decimal       @db.Decimal(12, 2)
-  method      PaymentMethod
-  paidAt      DateTime
-  reference   String?       @db.VarChar(100)
-  notes       String?       @db.VarChar(300)
-  createdById Int
-  createdBy   User          @relation("PaymentCreatedBy", fields: [createdById], references: [id])
-  createdAt   DateTime      @default(now())
-  voidedAt    DateTime?
-  voidReason  String?       @db.VarChar(300)
-  voidedById  Int?
-  voidedBy    User?         @relation("PaymentVoidedBy", fields: [voidedById], references: [id])
+  id              Int              @id @default(autoincrement())
+  invoiceId       Int
+  invoice         Invoice          @relation(fields: [invoiceId], references: [id])
+  amount          Decimal          @db.Decimal(12, 2)
+  method          PaymentMethod
+  paidAt          DateTime
+  reference       String?          @db.VarChar(100)
+  notes           String?          @db.VarChar(300)
+  createdById     Int
+  createdBy       User             @relation("PaymentCreatedBy", fields: [createdById], references: [id])
+  createdAt       DateTime         @default(now())
+  voidedAt        DateTime?
+  voidReason      String?          @db.VarChar(300)
+  voidedById      Int?
+  voidedBy        User?            @relation("PaymentVoidedBy", fields: [voidedById], references: [id])
+  bankTransaction BankTransaction?
 
   @@index([invoiceId])
   @@index([paidAt])
+}
+
+enum BankTxStatus {
+  PENDIENTE
+  CONCILIADO
+  IGNORADO
+}
+
+/// Un archivo del banco importado. El hash del contenido impide cargar dos veces el mismo archivo.
+model BankImport {
+  id           Int               @id @default(autoincrement())
+  filename     String            @db.VarChar(200)
+  format       String            @db.VarChar(10)
+  fileHash     String            @unique @db.VarChar(64)
+  total        Int
+  added        Int
+  userId       Int
+  user         User              @relation(fields: [userId], references: [id])
+  createdAt    DateTime          @default(now())
+  transactions BankTransaction[]
+}
+
+/// Movimiento del extracto: importe con signo (positivo = ingreso). dedupeKey evita repetirlo si dos extractos se solapan.
+model BankTransaction {
+  id           Int          @id @default(autoincrement())
+  importId     Int
+  import       BankImport   @relation(fields: [importId], references: [id])
+  bookedAt     DateTime     @db.Date
+  amount       Decimal      @db.Decimal(12, 2)
+  concept      String       @db.VarChar(500)
+  reference    String?      @db.VarChar(100)
+  dedupeKey    String       @unique @db.VarChar(40)
+  status       BankTxStatus @default(PENDIENTE)
+  paymentId    Int?         @unique
+  payment      Payment?     @relation(fields: [paymentId], references: [id])
+  ignoreReason String?      @db.VarChar(300)
+  createdAt    DateTime     @default(now())
+
+  @@index([importId])
+  @@index([status])
+  @@index([bookedAt])
 }

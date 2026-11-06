@@ -64,7 +64,11 @@ export async function voidPayment(userId: number, paymentId: number, reason: str
   const p = await prisma.payment.findUnique({ where: { id: paymentId } });
   if (!p) throw new HttpError(404, 'Cobro no encontrado');
   if (p.voidedAt) throw new HttpError(409, 'El cobro ya está anulado', 'ALREADY_VOIDED');
-  await prisma.payment.update({ where: { id: paymentId }, data: { voidedAt: new Date(), voidReason: reason, voidedById: userId } });
+  await prisma.$transaction([
+    prisma.payment.update({ where: { id: paymentId }, data: { voidedAt: new Date(), voidReason: reason, voidedById: userId } }),
+    // Si el cobro venía de un movimiento del banco, ese movimiento vuelve a quedar pendiente de conciliar.
+    prisma.bankTransaction.updateMany({ where: { paymentId }, data: { status: 'PENDIENTE', paymentId: null } }),
+  ]);
   await audit('PAYMENT_VOIDED', 'Invoice', p.invoiceId, userId, { paymentId, amount: p.amount.toFixed(2), reason });
 }
 
