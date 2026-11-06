@@ -22,6 +22,7 @@ import { PriceListPage } from './PriceListPage'
 import { StockPage } from './StockPage'
 import { BrandOrdersPage } from './BrandOrdersPage'
 import BankPage from './BankPage'
+import SepaPage from './SepaPages'
 import InvoiceDetail, { InvoicesPage, NewInvoice, PaymentsPage } from './Invoicing'
 import { PortalDiagram, PublicDiagram, StaffDiagram } from './DiagramPages'
 
@@ -33,6 +34,7 @@ export default function App() {
       <Route path="/customers" element={<AppLayout permission="customer:read"><CustomersPage /></AppLayout>} />
       <Route path="/customers/:id" element={<AppLayout permission="customer:read"><CustomerDetail /></AppLayout>} />
       <Route path="/invoices" element={<AppLayout permission="invoice:read"><InvoicesPage /></AppLayout>} />
+      <Route path="/admin/sepa" element={<AppLayout permission="sepa:read"><SepaPage /></AppLayout>} />
       <Route path="/admin/bank" element={<AppLayout permission="bank:read"><BankPage /></AppLayout>} />
       <Route path="/payments" element={<AppLayout permission="payment:read"><PaymentsPage /></AppLayout>} />
       <Route path="/invoices/new" element={<AppLayout permission="invoice:write"><NewInvoice /></AppLayout>} />

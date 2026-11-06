@@ -20,6 +20,10 @@ export async function cleanup(prisma: PrismaClient, domain: string) {
   const cIds = [...new Set([...customers.map((c) => c.id), ...repairs.map((r) => r.customerId)])];
 
   // Las facturas emitidas están protegidas por un trigger; solo aquí, dentro de esta transacción, se levanta la protección.
+  // Remesas y mandatos de estos clientes (los recibos apuntan a facturas y cobros).
+  await prisma.sepaBatchItem.deleteMany({ where: { OR: [{ invoice: { customerId: { in: cIds } } }, { mandate: { customerId: { in: cIds } } }] } });
+  await prisma.sepaBatch.deleteMany({ where: { createdById: { in: uIds }, items: { none: {} } } });
+  await prisma.sepaMandate.deleteMany({ where: { customerId: { in: cIds } } });
   const inv = { OR: [{ customerId: { in: cIds } }, { repairId: { in: rIds } }] };
   if (await prisma.invoice.count({ where: inv })) {
     await prisma.bankTransaction.updateMany({ where: { payment: { invoice: inv } }, data: { paymentId: null, status: 'PENDIENTE' } });

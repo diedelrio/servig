@@ -93,6 +93,8 @@ model User {
   customerId      Int?
   quoteApprovals  QuoteApproval[]
   sparePartsAdded RepairSparePart[]
+  sepaMandates    SepaMandate[]
+  sepaBatches     SepaBatch[]
 }
 
 model EmailVerificationToken {
@@ -164,12 +166,13 @@ model Customer {
   marketingConsentAt     DateTime?
   marketingConsentSource String?   @db.VarChar(60)
 
-  tools     Tool[]
-  users     User[] // cuentas del portal vinculadas
-  repairs   Repair[]
-  addresses CustomerAddress[]
-  contacts  CustomerContact[]
-  invoices  Invoice[]
+  tools        Tool[]
+  users        User[] // cuentas del portal vinculadas
+  repairs      Repair[]
+  addresses    CustomerAddress[]
+  contacts     CustomerContact[]
+  sepaMandates SepaMandate[]
+  invoices     Invoice[]
 }
 
 /// Personas de contacto de un cliente (además de los datos propios de la ficha): administración, obra, quien aprueba presupuestos…
@@ -845,47 +848,48 @@ model InvoiceSeries {
 
 /// Una factura emitida es inmutable: se corrige con una rectificativa (R1), nunca editándola ni borrándola.
 model Invoice {
-  id             Int            @id @default(autoincrement())
+  id             Int             @id @default(autoincrement())
   seriesId       Int?
-  series         InvoiceSeries? @relation(fields: [seriesId], references: [id])
+  series         InvoiceSeries?  @relation(fields: [seriesId], references: [id])
   number         Int?
   /// SERIE-AAAA-NNNNNN; nulo mientras es borrador.
-  fullNumber     String?        @unique
+  fullNumber     String?         @unique
   type           InvoiceType
-  status         InvoiceStatus  @default(BORRADOR)
+  status         InvoiceStatus   @default(BORRADOR)
   customerId     Int
-  customer       Customer       @relation(fields: [customerId], references: [id])
+  customer       Customer        @relation(fields: [customerId], references: [id])
   repairId       Int?
-  repair         Repair?        @relation(fields: [repairId], references: [id])
+  repair         Repair?         @relation(fields: [repairId], references: [id])
   /// Rectificativa: la factura que corrige y el motivo.
   rectifiesId    Int?
-  rectifies      Invoice?       @relation("Rectification", fields: [rectifiesId], references: [id])
-  rectifications Invoice[]      @relation("Rectification")
-  rectifyReason  String?        @db.VarChar(300)
+  rectifies      Invoice?        @relation("Rectification", fields: [rectifiesId], references: [id])
+  rectifications Invoice[]       @relation("Rectification")
+  rectifyReason  String?         @db.VarChar(300)
   /// Datos fiscales del emisor y del cliente tal como estaban al emitir (el cliente puede cambiar después).
   issuer         Json?
   recipient      Json?
   issuedAt       DateTime?
   dueDate        DateTime?
-  paymentMethod  String?        @db.VarChar(20)
+  paymentMethod  String?         @db.VarChar(20)
   notes          String?
-  subtotal       Decimal        @default(0) @db.Decimal(12, 2)
-  taxTotal       Decimal        @default(0) @db.Decimal(12, 2)
-  total          Decimal        @default(0) @db.Decimal(12, 2)
+  subtotal       Decimal         @default(0) @db.Decimal(12, 2)
+  taxTotal       Decimal         @default(0) @db.Decimal(12, 2)
+  total          Decimal         @default(0) @db.Decimal(12, 2)
   /// Desglose por tipo de IVA: [{rate, base, tax}].
   taxBreakdown   Json?
   /// Registro de facturación (Verifactu): huella de este registro y de la anterior, y el instante exacto en que se generó.
-  recordHash     String?        @db.VarChar(64)
-  previousHash   String?        @db.VarChar(64)
+  recordHash     String?         @db.VarChar(64)
+  previousHash   String?         @db.VarChar(64)
   recordAt       DateTime?
   createdById    Int
-  createdBy      User           @relation("InvoiceCreatedBy", fields: [createdById], references: [id])
+  createdBy      User            @relation("InvoiceCreatedBy", fields: [createdById], references: [id])
   issuedById     Int?
-  issuedBy       User?          @relation("InvoiceIssuedBy", fields: [issuedById], references: [id])
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
+  issuedBy       User?           @relation("InvoiceIssuedBy", fields: [issuedById], references: [id])
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
   lines          InvoiceLine[]
   payments       Payment[]
+  sepaItems      SepaBatchItem[]
 
   @@unique([seriesId, number])
   @@index([customerId])
@@ -934,6 +938,7 @@ model Payment {
   voidedById      Int?
   voidedBy        User?            @relation("PaymentVoidedBy", fields: [voidedById], references: [id])
   bankTransaction BankTransaction?
+  sepaItem        SepaBatchItem?
 
   @@index([invoiceId])
   @@index([paidAt])
@@ -978,4 +983,72 @@ model BankTransaction {
   @@index([importId])
   @@index([status])
   @@index([bookedAt])
+}
+
+/// Mandato SEPA firmado por el cliente: autoriza a cargar en su cuenta. Se conserva aunque se revoque (hay que guardarlo tras el último cargo).
+model SepaMandate {
+  id          Int             @id @default(autoincrement())
+  customerId  Int
+  customer    Customer        @relation(fields: [customerId], references: [id])
+  reference   String          @unique @db.VarChar(35)
+  holder      String          @db.VarChar(70)
+  iban        String          @db.VarChar(34)
+  signedAt    DateTime        @db.Date
+  active      Boolean         @default(true)
+  revokedAt   DateTime?
+  createdById Int
+  createdBy   User            @relation(fields: [createdById], references: [id])
+  createdAt   DateTime        @default(now())
+  items       SepaBatchItem[]
+
+  @@index([customerId])
+}
+
+enum SepaBatchStatus {
+  CREADA
+  CERRADA
+  ANULADA
+}
+
+enum SepaItemStatus {
+  PENDIENTE
+  COBRADO
+  DEVUELTO
+}
+
+/// Remesa de adeudos directos SEPA: el archivo que se entrega al banco.
+model SepaBatch {
+  id             Int             @id @default(autoincrement())
+  number         String          @unique @db.VarChar(20)
+  collectionDate DateTime        @db.Date
+  status         SepaBatchStatus @default(CREADA)
+  total          Decimal         @db.Decimal(12, 2)
+  count          Int
+  createdById    Int
+  createdBy      User            @relation(fields: [createdById], references: [id])
+  createdAt      DateTime        @default(now())
+  closedAt       DateTime?
+  items          SepaBatchItem[]
+}
+
+model SepaBatchItem {
+  id           Int            @id @default(autoincrement())
+  batchId      Int
+  batch        SepaBatch      @relation(fields: [batchId], references: [id])
+  invoiceId    Int
+  invoice      Invoice        @relation(fields: [invoiceId], references: [id])
+  mandateId    Int
+  mandate      SepaMandate    @relation(fields: [mandateId], references: [id])
+  amount       Decimal        @db.Decimal(12, 2)
+  endToEndId   String         @db.VarChar(35)
+  /// FRST el primer cargo de un mandato y RCUR los siguientes.
+  sequence     String         @db.VarChar(4)
+  status       SepaItemStatus @default(PENDIENTE)
+  paymentId    Int?           @unique
+  payment      Payment?       @relation(fields: [paymentId], references: [id])
+  returnReason String?        @db.VarChar(300)
+
+  @@index([batchId])
+  @@index([invoiceId])
+  @@index([mandateId])
 }

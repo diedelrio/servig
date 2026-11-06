@@ -4,6 +4,7 @@ import { api, apiError, type ApiError } from './api'
 import { useAuth } from './auth'
 import { CustomerFields, customerPayload } from './CustomersPage'
 import { ContactBook } from './ContactBook'
+import { SepaMandates } from './SepaPages'
 import { candidatesOf, DuplicateWarning, useDuplicates } from './CustomerDuplicates'
 import { downloadFile } from './downloadFile'
 import { AddressBook } from './AddressBook'
@@ -153,6 +154,8 @@ export default function CustomerDetail() {
 
       <h2>Direcciones</h2>
       <div className="panel"><AddressBook base={`/customers/${c.id}/addresses`} canEdit={can('customer:update')} /></div>
+
+      <SepaMandates customerId={c.id} />
 
       <h2>Personas de contacto</h2>
       <div className="panel"><ContactBook customerId={c.id} canEdit={can('customer:update')} /></div>

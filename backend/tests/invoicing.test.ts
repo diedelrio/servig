@@ -11,6 +11,8 @@ const { invalidateSettings } = await import('../src/lib/settings.js');
 const { recordHash, madridTimestamp, expeditionDate } = await import('../src/lib/verifactu.js');
 const { totalsOf } = await import('../src/modules/invoices/service.js');
 const bank = await import('../src/lib/bankFormats.js');
+const ibanLib = await import('../src/lib/iban.js');
+const { buildPain008 } = await import('../src/modules/sepa/xml.js');
 
 let server: Server;
 let base: string;
@@ -38,7 +40,7 @@ async function userWith(role: string) {
 }
 let rec: string, tec: string, adm: string;
 
-const KEYS = ['invoice.issuerName', 'invoice.issuerTaxId', 'invoice.series', 'invoice.rectSeries'];
+const KEYS = ['invoice.issuerName', 'invoice.issuerTaxId', 'invoice.series', 'invoice.rectSeries', 'sepa.creditorId', 'sepa.iban'];
 let saved: { key: string; value: string }[] = [];
 const LINE = { description: 'Mano de obra', quantity: 1.5, unitPrice: 40, taxRate: 21 };
 const PART = { description: 'Escobillas', quantity: 2, unitPrice: 12.35, taxRate: 21 };
@@ -476,5 +478,137 @@ describe('extracto del banco (RN-56)', () => {
     expect((await api(`/api/bank/transactions/${tx.id}/ignore`, { method: 'POST', auth: adm, body: { reason: 'Comisión bancaria' } })).status).toBe(204);
     expect((await api(`/api/bank/transactions/${tx.id}/ignore`, { method: 'POST', auth: adm, body: { reason: 'Otra vez' } })).json.code).toBe('NOT_PENDING');
     expect((await api(`/api/bank/transactions/${tx.id}/unignore`, { method: 'POST', auth: adm })).status).toBe(204);
+  });
+});
+
+describe('remesas SEPA (RN-57)', () => {
+  const { isValidIban } = ibanLib;
+  const GOOD = 'ES91 2100 0418 4502 0005 1332';
+  const GOOD2 = 'ES79 2100 0813 6101 2345 6789';
+  const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+  const mandate = (cid: number, body: object = {}, token = adm) => api(`/api/sepa/customers/${cid}/mandates`, { method: 'POST', auth: token, body: { iban: GOOD, signedAt: '2026-01-10', ...body } });
+  const batch = (invoiceIds: number[], collectionDate = inDays(3), token = adm) => api('/api/sepa/batches', { method: 'POST', auth: token, body: { collectionDate, invoiceIds } });
+  const invOf = async (cid: number, price = 100) => (await issue((await draft(cid, [{ description: 'Pieza', quantity: 1, unitPrice: price, taxRate: 21 }])).json.id)).json;
+  const total = async (id: number) => (await api(`/api/invoices/${id}`, { auth: rec })).json;
+  const setCreditor = async (id: string, iban: string) => {
+    await Promise.all([['sepa.creditorId', id], ['sepa.iban', iban]].map(([key, value]) => prisma.settings.upsert({ where: { key }, update: { value }, create: { key, value } })));
+    invalidateSettings();
+  };
+  beforeAll(() => setCreditor('ES12ZZZ12345678Z', 'ES76 7777 7777 7777 7777 7777'.replace('ES76 7777 7777 7777 7777 7777', GOOD2)));
+
+  it('valida el IBAN por estructura y dígitos de control', () => {
+    expect(isValidIban(GOOD)).toBe(true);
+    expect(isValidIban(GOOD.toLowerCase())).toBe(true);
+    expect(isValidIban('ES91 2100 0418 4502 0005 1333')).toBe(false);
+    expect(isValidIban('ES91 2100 0418 4502 0005')).toBe(false);
+    expect(isValidIban('hola')).toBe(false);
+  });
+  it('genera un pain.008 con un bloque por secuencia, importes cuadrados y texto limpio', () => {
+    const base = { mandateRef: 'M1', signedOn: '2026-01-10', debtorIban: 'ES9121000418450200051332', concept: 'Factura F-1' };
+    const xml = buildPain008({
+      messageId: 'REM-2026-0001', createdAt: new Date('2026-03-01T10:00:00Z'), collectionDate: '2026-03-05', creditorName: 'Taller Ñandú & Hijos', creditorId: 'ES12ZZZ12345678Z', creditorIban: 'ES7921000813610123456789',
+      items: [{ ...base, endToEndId: 'F-1', amount: '100.10', debtorName: 'José Núñez <SL>', sequence: 'FRST' }, { ...base, endToEndId: 'F-2', amount: '0.20', debtorName: 'Ana', sequence: 'RCUR' }],
+    });
+    expect(xml).toContain('<MsgId>REM-2026-0001</MsgId>');
+    expect(xml).toContain('<NbOfTxs>2</NbOfTxs><CtrlSum>100.30</CtrlSum>');
+    expect(xml.match(/<SeqTp>/g)).toHaveLength(2);
+    expect(xml).toContain('<SeqTp>FRST</SeqTp>');
+    expect(xml).toContain('Taller Nandu  Hijos'.replace('  ', ' ')); // & no es carácter SEPA: se quita
+    expect(xml).toContain('Jose Nunez');
+    expect(xml).not.toMatch(/[ñÑáéíóú<]{1}[^>]*<\/Nm>/);
+    expect(xml).toContain('<InstdAmt Ccy="EUR">100.10</InstdAmt>');
+  });
+  it('registra el mandato sin devolver el IBAN, revoca el anterior y es solo del ADMIN', async () => {
+    const c = await customer();
+    expect((await mandate(c, { iban: 'ES00 1234' })).status).toBe(400);
+    const m1 = await mandate(c);
+    expect(m1.status).toBe(201);
+    expect(m1.json.iban).toBeUndefined();
+    expect(m1.json.ibanMasked).toMatch(/^ES91 •••• •••• 1332$/);
+    const m2 = await mandate(c, { iban: GOOD2 });
+    const list = (await api(`/api/sepa/customers/${c}/mandates`, { auth: adm })).json;
+    expect(list.map((m: { active: boolean }) => m.active)).toEqual([true, false]);
+    expect(m2.json.reference).not.toBe(m1.json.reference);
+    expect((await mandate(c, {}, rec)).status).toBe(403);
+    expect((await api(`/api/sepa/customers/${c}/mandates`, { auth: rec })).status).toBe(403);
+    expect((await mandate(c, { signedAt: '2099-01-01' })).json.code).toBe('FUTURE_DATE');
+  });
+  it('crea la remesa, genera el archivo, cobra a su fecha y vuelve a remesar con RCUR', async () => {
+    const c = await customer();
+    await mandate(c);
+    const inv = await invOf(c); // 121
+    expect((await api('/api/sepa/candidates', { auth: adm })).json.some((x: { invoiceId: number }) => x.invoiceId === inv.id)).toBe(true);
+    expect((await batch([inv.id], inDays(0))).json.code).toBe('INVALID_COLLECTION_DATE');
+
+    const b = await batch([inv.id]);
+    expect(b.status).toBe(201);
+    expect(b.json).toMatchObject({ status: 'CREADA', count: 1 });
+    expect(b.json.number).toMatch(/^REM-\d{4}-\d{4}$/);
+    expect(b.json.items[0]).toMatchObject({ sequence: 'FRST', status: 'PENDIENTE', endToEndId: inv.fullNumber });
+    expect(Number(b.json.total)).toBe(121);
+    expect((await api('/api/sepa/candidates', { auth: adm })).json.some((x: { invoiceId: number }) => x.invoiceId === inv.id)).toBe(false);
+    expect((await batch([inv.id])).json.code).toBe('IN_OPEN_BATCH');
+
+    const res = await fetch(`${base}/api/sepa/batches/${b.json.id}/xml`, { headers: { authorization: `Bearer ${adm}` } });
+    const xml = await res.text();
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-disposition')).toContain(`${b.json.number}.xml`);
+    expect(xml).toContain('<IBAN>ES9121000418450200051332</IBAN>');
+    expect(xml).toContain('<InstdAmt Ccy="EUR">121.00</InstdAmt>');
+    expect(xml).toContain('<SeqTp>FRST</SeqTp>');
+
+    expect((await api(`/api/sepa/batches/${b.json.id}/collect`, { method: 'POST', auth: adm })).json.code).toBe('TOO_EARLY');
+    await prisma.sepaBatch.update({ where: { id: b.json.id }, data: { collectionDate: new Date(inDays(-1)) } });
+    const done = await api(`/api/sepa/batches/${b.json.id}/collect`, { method: 'POST', auth: adm });
+    expect(done.json).toMatchObject({ collected: 1, failed: 0 });
+    expect(done.json.batch.status).toBe('CERRADA');
+    const after = await total(inv.id);
+    expect(after.payment.status).toBe('COBRADA');
+    expect(after.payments[0]).toMatchObject({ method: 'SEPA', reference: b.json.number });
+
+    // Devolución del recibo: el cobro se anula y la factura vuelve a estar pendiente; el siguiente cargo del mandato ya es RCUR.
+    const itemId = done.json.batch.items[0].id;
+    expect((await api(`/api/sepa/items/${itemId}/return`, { method: 'POST', auth: adm, body: { reason: '' } })).status).toBe(400);
+    expect((await api(`/api/sepa/items/${itemId}/return`, { method: 'POST', auth: adm, body: { reason: 'AC04 cuenta cancelada' } })).status).toBe(204);
+    expect((await total(inv.id)).payment.status).toBe('PENDIENTE');
+    expect((await api(`/api/sepa/items/${itemId}/return`, { method: 'POST', auth: adm, body: { reason: 'otra vez' } })).json.code).toBe('NOT_COLLECTED');
+    const again = await batch([inv.id]);
+    expect(again.json.items[0].sequence).toBe('RCUR');
+  });
+  it('exige mandato activo y algo pendiente, y una remesa anulada libera sus facturas', async () => {
+    const c = await customer();
+    const inv = await invOf(c);
+    expect((await batch([inv.id])).json.code).toBe('NO_MANDATE');
+    await mandate(c);
+    const b = (await batch([inv.id])).json;
+    expect((await api(`/api/sepa/batches/${b.id}/cancel`, { method: 'POST', auth: adm })).status).toBe(204);
+    expect((await api(`/api/sepa/batches/${b.id}/cancel`, { method: 'POST', auth: adm })).json.code).toBe('NOT_OPEN');
+    expect((await api(`/api/sepa/batches/${b.id}/xml`, { auth: adm })).json.code).toBe('BATCH_CANCELLED');
+    const ok = await batch([inv.id]);
+    expect(ok.status).toBe(201);
+    await api(`/api/invoices/${inv.id}/payments`, { method: 'POST', auth: adm, body: { amount: 121, method: 'EFECTIVO' } });
+    await api(`/api/sepa/batches/${ok.json.id}/cancel`, { method: 'POST', auth: adm });
+    expect((await batch([inv.id])).json.code).toBe('NOTHING_DUE');
+  });
+  it('si la factura se cobró por otra vía, el recibo queda anotado y la remesa se cierra', async () => {
+    const c = await customer();
+    await mandate(c);
+    const inv = await invOf(c);
+    const b = (await batch([inv.id])).json;
+    await api(`/api/invoices/${inv.id}/payments`, { method: 'POST', auth: adm, body: { amount: 121, method: 'EFECTIVO' } });
+    await prisma.sepaBatch.update({ where: { id: b.id }, data: { collectionDate: new Date(inDays(-1)) } });
+    const done = await api(`/api/sepa/batches/${b.id}/collect`, { method: 'POST', auth: adm });
+    expect(done.json).toMatchObject({ collected: 0, failed: 1 });
+    expect(done.json.batch.items[0].returnReason).toContain('No se pudo registrar');
+  });
+  it('sin identificador de acreedor o IBAN no se genera el archivo', async () => {
+    const c = await customer();
+    await mandate(c);
+    const b = (await batch([(await invOf(c)).id])).json;
+    await prisma.settings.update({ where: { key: 'sepa.creditorId' }, data: { value: '' } });
+    invalidateSettings();
+    try {
+      expect((await api(`/api/sepa/batches/${b.id}/xml`, { auth: adm })).json.code).toBe('SEPA_SETTINGS_INCOMPLETE');
+    } finally { await setCreditor('ES12ZZZ12345678Z', GOOD2); }
   });
 });
