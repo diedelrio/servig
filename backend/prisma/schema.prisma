@@ -1094,6 +1094,11 @@ model PurchaseInvoice {
   createdAt   DateTime          @default(now())
   voidedAt    DateTime?
   voidReason  String?           @db.VarChar(300)
+  /// Copia de la factura (PDF o foto) para la gestoría.
+  docKey      String?           @db.VarChar(120)
+  docName     String?           @db.VarChar(150)
+  docMime     String?           @db.VarChar(40)
+  docSize     Int?
   payments    SupplierPayment[]
 
   @@unique([supplierId, number])

@@ -4,6 +4,9 @@ import { audit } from '../../lib/audit.js';
 import { HttpError } from '../../lib/http.js';
 import { isValidIban, normalizeIban } from '../../lib/iban.js';
 import { prisma } from '../../lib/prisma.js';
+import { sniff } from '../../lib/fileType.js';
+import { getNumber } from '../../lib/settings.js';
+import * as storage from '../../lib/storage.js';
 import { normalizeTaxId } from '../../lib/taxId.js';
 
 const D = Prisma.Decimal;
@@ -179,4 +182,36 @@ export async function openPurchases() {
   const rows = await prisma.purchaseInvoice.findMany({ where: { voidedAt: null }, include, orderBy: { id: 'desc' }, take: 1000 });
   const sums = await summaries(prisma, rows);
   return rows.flatMap((r) => { const s = sums.get(r.id)!; return Number(s.due) > 0 ? [{ ...r, payment: s }] : []; });
+}
+
+const safeName = (n: string) => n.replace(/[\/\0\r\n]/g, '_').slice(0, 150) || 'factura';
+
+/** Guarda (o sustituye) la copia de la factura recibida: el tipo real se comprueba por contenido, no por lo que declare el navegador. */
+export async function setDocument(userId: number, id: number, filename: string, data: Buffer) {
+  const p = await prisma.purchaseInvoice.findUnique({ where: { id } });
+  if (!p) throw new HttpError(404, 'Factura no encontrada');
+  if (!data.length) throw new HttpError(400, 'Archivo vacío');
+  const maxMb = await getNumber('attachments.maxMb');
+  if (data.length > maxMb * 1024 * 1024) throw new HttpError(413, `El archivo supera el máximo de ${maxMb} MB`);
+  const type = sniff(data);
+  if (!type) throw new HttpError(415, 'Formato no permitido (solo JPG, PNG, WebP o PDF)');
+  const key = await storage.save(data, type.ext);
+  await prisma.purchaseInvoice.update({ where: { id }, data: { docKey: key, docName: safeName(filename), docMime: type.mime, docSize: data.length } });
+  if (p.docKey) await storage.remove(p.docKey);
+  await audit('PURCHASE_DOCUMENT_SET', 'PurchaseInvoice', id, userId, { mime: type.mime, size: data.length });
+  return { docName: safeName(filename), docMime: type.mime, docSize: data.length };
+}
+
+export async function getDocument(id: number) {
+  const p = await prisma.purchaseInvoice.findUnique({ where: { id } });
+  if (!p?.docKey) throw new HttpError(404, 'Esta factura no tiene archivo adjunto');
+  return { meta: { mime: p.docMime!, size: p.docSize!, filename: p.docName! }, stream: await storage.read(p.docKey) };
+}
+
+export async function removeDocument(userId: number, id: number) {
+  const p = await prisma.purchaseInvoice.findUnique({ where: { id } });
+  if (!p?.docKey) throw new HttpError(404, 'Esta factura no tiene archivo adjunto');
+  await prisma.purchaseInvoice.update({ where: { id }, data: { docKey: null, docName: null, docMime: null, docSize: null } });
+  await storage.remove(p.docKey);
+  await audit('PURCHASE_DOCUMENT_REMOVED', 'PurchaseInvoice', id, userId, {});
 }

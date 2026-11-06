@@ -12,6 +12,8 @@ const { recordHash, madridTimestamp, expeditionDate } = await import('../src/lib
 const { totalsOf } = await import('../src/modules/invoices/service.js');
 const bank = await import('../src/lib/bankFormats.js');
 const ibanLib = await import('../src/lib/iban.js');
+const zipLib = await import('../src/lib/zip.js');
+const { default: ExcelJS } = await import('exceljs');
 const { buildPain008 } = await import('../src/modules/sepa/xml.js');
 
 let server: Server;
@@ -714,5 +716,127 @@ describe('compras y pagos a proveedores (RN-58)', () => {
     const pid = (await get(p.id)).payments[0].id;
     await api(`/api/purchases/payments/${pid}/void`, { method: 'POST', auth: adm, body: { reason: 'Era de otro proveedor' } });
     expect((await api(`/api/bank/transactions?importId=${e2.id}`, { auth: adm })).json[0]).toMatchObject({ status: 'PENDIENTE', supplierPaymentId: null });
+  });
+});
+
+describe('exportación para la gestoría (RN-59)', () => {
+  const { buildZip } = zipLib;
+  const PDF = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.from('contenido de prueba de la factura del proveedor\n')]);
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('datos de imagen de prueba')]);
+  const madridToday = () => { const [d, m, y] = expeditionDate(new Date()).split('-'); return `${y}-${m}-${d}`; };
+  const period = () => { const t = madridToday(); return `from=${t}&to=${t}`; };
+  const summary = async () => (await api(`/api/accounting/summary?${period()}`, { auth: adm })).json;
+  const supplier = async () => (await api('/api/purchases/suppliers', { method: 'POST', auth: adm, body: { name: `Proveedor Ñandú ${rnd()}`, email: uniq('prov'), taxId: `B${Math.floor(1e7 + Math.random() * 8e7)}` } })).json;
+  const upload = (id: number, data: Buffer, name = 'factura.pdf', token = adm) =>
+    fetch(`${base}/api/purchases/invoices/${id}/document`, { method: 'PUT', headers: { authorization: `Bearer ${token}`, 'x-filename': encodeURIComponent(name), 'content-type': 'application/octet-stream' }, body: new Uint8Array(data) });
+  const readZip = (buf: Buffer) => {
+    const out = new Map<string, Buffer>();
+    const end = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+    const n = buf.readUInt16LE(end + 10);
+    let p = buf.readUInt32LE(end + 16);
+    for (let i = 0; i < n; i++) {
+      const size = buf.readUInt32LE(p + 20), nameLen = buf.readUInt16LE(p + 28), off = buf.readUInt32LE(p + 42);
+      const name = buf.subarray(p + 46, p + 46 + nameLen).toString('utf8');
+      const start = off + 30 + buf.readUInt16LE(off + 26) + buf.readUInt16LE(off + 28);
+      out.set(name, buf.subarray(start, start + size));
+      p += 46 + nameLen;
+    }
+    return out;
+  };
+
+  it('el ZIP guardado se lee de vuelta con nombres y contenidos intactos', () => {
+    const z = readZip(buildZip([{ name: 'a.txt', data: Buffer.from('hola') }, { name: 'recibidas/Ñandú 1.pdf', data: PDF }]));
+    expect([...z.keys()]).toEqual(['a.txt', 'recibidas/Ñandú 1.pdf']);
+    expect(z.get('a.txt')!.toString()).toBe('hola');
+    expect(z.get('recibidas/Ñandú 1.pdf')!.equals(PDF)).toBe(true);
+  });
+  it('adjunta, descarga, sustituye y quita la copia de una factura recibida', async () => {
+    const s = await supplier();
+    const p = (await api('/api/purchases/invoices', { method: 'POST', auth: adm, body: { supplierId: s.id, number: `D-${rnd()}`, issuedAt: madridToday(), subtotal: 100, taxTotal: 21 } })).json;
+    expect((await api(`/api/purchases/invoices/${p.id}/document`, { auth: adm })).status).toBe(404);
+    expect((await upload(p.id, Buffer.from('texto plano que no es un documento'))).status).toBe(415);
+    expect((await upload(p.id, PDF, 'f.pdf', rec)).status).toBe(403);
+    const up = await upload(p.id, PDF, 'Factura marzo.pdf');
+    expect(up.status).toBe(200);
+    expect(await up.json()).toMatchObject({ docName: 'Factura marzo.pdf', docMime: 'application/pdf', docSize: PDF.length });
+    const dl = await fetch(`${base}/api/purchases/invoices/${p.id}/document`, { headers: { authorization: `Bearer ${adm}` } });
+    expect(dl.headers.get('content-type')).toBe('application/pdf');
+    expect(dl.headers.get('content-security-policy')).toContain('sandbox');
+    expect(Buffer.from(await dl.arrayBuffer()).equals(PDF)).toBe(true);
+    expect((await upload(p.id, PNG, 'foto.png')).status).toBe(200); // sustituye
+    expect((await (await fetch(`${base}/api/purchases/invoices/${p.id}/document`, { headers: { authorization: `Bearer ${adm}` } })).headers.get('content-type'))).toBe('image/png');
+    expect((await api(`/api/purchases/invoices/${p.id}/document`, { method: 'DELETE', auth: adm })).status).toBe(204);
+    expect((await api(`/api/purchases/invoices/${p.id}/document`, { auth: adm })).status).toBe(404);
+  });
+  it('valida el periodo y es solo del ADMIN', async () => {
+    expect((await api('/api/accounting/summary', { auth: adm })).json.code).toBe('INVALID_PERIOD');
+    expect((await api('/api/accounting/summary?from=2026-03-10&to=2026-03-01', { auth: adm })).json.code).toBe('INVALID_PERIOD');
+    expect((await api('/api/accounting/summary?from=2024-01-01&to=2026-03-01', { auth: adm })).json.code).toBe('INVALID_PERIOD');
+    expect((await api(`/api/accounting/summary?${period()}`, { auth: rec })).status).toBe(403);
+    expect((await api(`/api/accounting/export?${period()}`, { auth: rec })).status).toBe(403);
+  });
+  it('resume IVA repercutido por tipo, IVA soportado, retenciones, cobros y pagos del periodo', async () => {
+    const before = await summary();
+    const c = await customer();
+    const inv = await issued(c, [{ description: 'A', quantity: 1, unitPrice: 100, taxRate: 21 }, { description: 'B', quantity: 1, unitPrice: 50, taxRate: 10 }]); // base 150, cuota 26
+    const rect = await api(`/api/invoices/${inv.id}/rectify`, { method: 'POST', auth: adm, body: { reason: 'Devuelve B', lines: [{ description: 'B', quantity: -1, unitPrice: 50, taxRate: 10 }] } });
+    await issue(rect.json.id);
+    await api(`/api/invoices/${inv.id}/payments`, { method: 'POST', auth: adm, body: { amount: 100, method: 'TARJETA' } });
+    const s = await supplier();
+    const p = (await api('/api/purchases/invoices', { method: 'POST', auth: adm, body: { supplierId: s.id, number: `R-${rnd()}`, issuedAt: madridToday(), subtotal: 200, taxTotal: 42, withholding: 30, category: 'Alquiler' } })).json;
+    await api(`/api/purchases/invoices/${p.id}/payments`, { method: 'POST', auth: adm, body: { amount: 50, method: 'TRANSFERENCIA' } });
+    const draftOnly = await draft(c); // un borrador no cuenta
+    expect(draftOnly.status).toBe(201);
+
+    const a = await summary();
+    const d = (x: number, y: number) => Math.round((x - y) * 100) / 100;
+    expect(a.emitidas.count - before.emitidas.count).toBe(2); // la factura y su rectificativa
+    expect(d(a.emitidas.base, before.emitidas.base)).toBe(100); // 150 − 50
+    expect(d(a.emitidas.tax, before.emitidas.tax)).toBe(21); // 26 − 5
+    const rate = (s: typeof a, r: number) => s.emitidas.byRate.find((x: { rate: number }) => x.rate === r) ?? { base: 0, tax: 0 };
+    expect(d(rate(a, 10).base, rate(before, 10).base)).toBe(0); // el 10 % queda compensado
+    expect(d(rate(a, 21).tax, rate(before, 21).tax)).toBe(21);
+    expect(a.recibidas.count - before.recibidas.count).toBe(1);
+    expect(d(a.recibidas.tax, before.recibidas.tax)).toBe(42);
+    expect(d(a.recibidas.withholding, before.recibidas.withholding)).toBe(30);
+    expect(d(a.cobros.total, before.cobros.total)).toBe(100);
+    expect(d(a.pagos.total, before.pagos.total)).toBe(50);
+    expect(a.recibidas.withoutDocument - before.recibidas.withoutDocument).toBe(1);
+  });
+  it('genera la hoja de cálculo con resumen, libros y cobros, y el ZIP con las facturas recibidas', async () => {
+    const s = await supplier();
+    const number = `Z-${rnd()}`;
+    const p = (await api('/api/purchases/invoices', { method: 'POST', auth: adm, body: { supplierId: s.id, number, issuedAt: madridToday(), subtotal: 80, taxTotal: 16.8 } })).json;
+    await upload(p.id, PDF, 'luz.pdf');
+    const inv = await issued(undefined, [{ description: 'Pieza', quantity: 2, unitPrice: 30, taxRate: 21 }]);
+
+    const x = await fetch(`${base}/api/accounting/export?${period()}`, { headers: { authorization: `Bearer ${adm}` } });
+    expect(x.status).toBe(200);
+    expect(x.headers.get('content-disposition')).toMatch(/gestoria_\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}\.xlsx/);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(Buffer.from(await x.arrayBuffer()) as never);
+    expect(wb.worksheets.map((w) => w.name)).toEqual(['Resumen', 'Emitidas', 'Recibidas', 'Cobros', 'Pagos']);
+    const em = wb.getWorksheet('Emitidas')!;
+    const row = em.getRows(2, em.rowCount)!.find((r) => r.getCell(1).value === inv.fullNumber)!;
+    expect(row.getCell(6).value).toBe(21);
+    expect(row.getCell(7).value).toBe(60);
+    expect(row.getCell(9).value).toBe(72.6);
+    expect(String(row.getCell(12).value)).toMatch(/^[0-9A-F]{64}$/);
+    const rc = wb.getWorksheet('Recibidas')!;
+    expect(rc.getRows(2, rc.rowCount)!.some((r) => r.getCell(4).value === number && r.getCell(11).value === '')).toBe(true); // en xlsx no hay archivo
+
+    const z = await fetch(`${base}/api/accounting/export?${period()}&format=zip`, { headers: { authorization: `Bearer ${adm}` } });
+    expect(z.headers.get('content-type')).toBe('application/zip');
+    const files = readZip(Buffer.from(await z.arrayBuffer()));
+    const pdfName = [...files.keys()].find((k) => k.startsWith('recibidas/') && k.includes(number))!;
+    expect(pdfName).toMatch(/^recibidas\/\d{4}-\d{2}-\d{2}_Proveedor_Nandu_.+\.pdf$/);
+    expect(files.get(pdfName)!.equals(PDF)).toBe(true);
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load([...files.entries()].find(([k]) => k.endsWith('.xlsx'))![1] as never);
+    const rz = book.getWorksheet('Recibidas')!;
+    expect(rz.getRows(2, rz.rowCount)!.some((r) => r.getCell(4).value === number && r.getCell(11).value === pdfName)).toBe(true);
+    const log = await prisma.auditLog.findFirst({ where: { action: 'ACCOUNTING_EXPORTED' }, orderBy: { id: 'desc' } });
+    expect(log?.data).toMatchObject({ format: 'zip' });
+    await prisma.auditLog.deleteMany({ where: { action: 'ACCOUNTING_EXPORTED' } });
   });
 });

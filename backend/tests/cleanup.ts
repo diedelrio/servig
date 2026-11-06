@@ -13,6 +13,9 @@ export async function cleanup(prisma: PrismaClient, domain: string) {
   await prisma.bankImport.deleteMany({ where: { userId: { in: uIds } } });
   // Compras y proveedores de prueba.
   await prisma.supplierPayment.deleteMany({ where: { createdById: { in: uIds } } });
+  const docs = await prisma.purchaseInvoice.findMany({ where: { createdById: { in: uIds }, docKey: { not: null } }, select: { docKey: true } });
+  const storage = await import('../src/lib/storage.js');
+  for (const d of docs) await storage.remove(d.docKey!);
   await prisma.purchaseInvoice.deleteMany({ where: { createdById: { in: uIds } } });
   await prisma.supplier.deleteMany({ where: { email: { endsWith: domain } } });
   const customers = await prisma.customer.findMany({ where: { email: { endsWith: domain } }, select: { id: true } });

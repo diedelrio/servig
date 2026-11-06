@@ -1,6 +1,7 @@
-import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react'
+import { Fragment, useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import { api, apiError, type ApiError } from './api'
 import { useAuth } from './auth'
+import { downloadFile } from './downloadFile'
 import { Loading } from './Spinner'
 
 const eur = (n: string | number) => `${Number(n).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`
@@ -14,7 +15,7 @@ type Pay = { paid: string; due: string; status: string; overdue: boolean }
 type Supplier = { id: number; name: string; taxId: string | null; email: string | null; phone: string | null; iban: string | null; notes: string | null; active: boolean }
 type Purchase = {
   id: number; number: string; issuedAt: string; dueDate: string | null; category: string | null; subtotal: string; taxTotal: string; withholding: string; total: string; notes: string | null
-  supplier: { id: number; name: string }; payment: Pay; voidReason: string | null
+  supplier: { id: number; name: string }; payment: Pay; voidReason: string | null; docName: string | null
   payments?: { id: number; amount: string; method: string; paidAt: string; reference: string | null; voidedAt: string | null; voidReason: string | null }[]
 }
 const PayBadge = ({ p }: { p: Pay }) => <><span className="badge">{STATUS[p.status]}</span>{p.overdue && <> <span className="badge disabled">Vencida</span></>}</>
@@ -30,11 +31,19 @@ function PurchaseDetail({ id, reload }: { id: number; reload: () => void }) {
   const submit = (e: FormEvent) => { e.preventDefault(); void run(async () => { await api.post(`/purchases/invoices/${id}/payments`, { amount: Number(form.amount || p.payment.due), method: form.method, paidAt: form.paidAt, reference: form.reference }); setForm({ ...form, amount: '', reference: '' }) }) }
   const voidPay = (pid: number) => { const reason = window.prompt('Motivo para anular este pago (mínimo 5 caracteres):'); if (reason) void run(() => api.post(`/purchases/payments/${pid}/void`, { reason })) }
   const voidInv = () => { const reason = window.prompt('Motivo para anular esta factura (mínimo 5 caracteres):'); if (reason) void run(() => api.post(`/purchases/invoices/${id}/void`, { reason })) }
+  const upload = (e: ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0]; e.target.value = ''
+    if (f) void run(() => api.put(`/purchases/invoices/${id}/document`, f, { headers: { 'x-filename': encodeURIComponent(f.name), 'content-type': 'application/octet-stream' } }))
+  }
   const open = p.payment.status !== 'PAGADA' && p.payment.status !== 'ANULADA'
   return (
     <div className="panel">
       <p>Base {eur(p.subtotal)} · IVA {eur(p.taxTotal)}{Number(p.withholding) > 0 && <> · Retención {eur(p.withholding)}</>} · <b>A pagar {eur(p.total)}</b> · Pagado {eur(p.payment.paid)} · <b>Pendiente {eur(p.payment.due)}</b></p>
       {p.notes && <p>{p.notes}</p>}
+      <p>
+        Copia de la factura: {p.docName ? <><button className="link" onClick={() => downloadFile(`/purchases/invoices/${id}/document`, p.docName!)}>{p.docName}</button> <button className="link" onClick={() => run(() => api.delete(`/purchases/invoices/${id}/document`))}>Quitar</button></> : <span className="muted">sin archivo (la gestoría la necesita)</span>}
+        {' '}<label className="btn secondary">{p.docName ? 'Sustituir' : 'Adjuntar PDF o foto'}<input type="file" accept="application/pdf,image/jpeg,image/png,image/webp" hidden onChange={upload} /></label>
+      </p>
       {p.voidReason && <p className="callout">Anulada: {p.voidReason}</p>}
       {!!p.payments?.length && (
         <div className="scroll"><table>
