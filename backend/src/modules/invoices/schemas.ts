@@ -21,10 +21,11 @@ const common = {
 export const createInvoiceSchema = z.object({
   customerId: z.number().int().positive().optional(),
   repairId: z.number().int().positive().optional(),
+  deliveryNoteIds: z.array(z.number().int().positive()).min(1).max(50).optional(),
   type: z.enum(['F1', 'F2']).optional(),
   lines: z.array(lineSchema).max(100).optional(),
   ...common,
-}).refine((v) => v.customerId || v.repairId, { message: 'Indique el cliente o la reparación', path: ['customerId'] });
+}).refine((v) => v.customerId || v.repairId || v.deliveryNoteIds, { message: 'Indique el cliente o la reparación', path: ['customerId'] });
 
 export const updateInvoiceSchema = z.object({ type: z.enum(['F1', 'F2']).optional(), lines: z.array(lineSchema).min(1, 'Agregue al menos una línea').max(100).optional(), ...common });
 

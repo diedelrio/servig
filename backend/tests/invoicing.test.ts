@@ -69,6 +69,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await cleanup(prisma, DOMAIN);
+  if (!(await prisma.deliveryNote.count())) await prisma.counter.deleteMany({ where: { key: { startsWith: 'ALB-' } } }); // no deja gastados números de albarán en una base sin albaranes
   await prisma.invoiceSeries.deleteMany({ where: { code: { in: ['TST', 'TSTR'] }, invoices: { none: {} } } }); // series propias de las pruebas: no gastan números de la serie real
   await prisma.settings.deleteMany({ where: { key: { in: KEYS } } });
   if (saved.length) await prisma.settings.createMany({ data: saved });
@@ -839,5 +840,154 @@ describe('exportación para la gestoría (RN-59)', () => {
     const log = await prisma.auditLog.findFirst({ where: { action: 'ACCOUNTING_EXPORTED' }, orderBy: { id: 'desc' } });
     expect(log?.data).toMatchObject({ format: 'zip' });
     await prisma.auditLog.deleteMany({ where: { action: 'ACCOUNTING_EXPORTED' } });
+  });
+});
+
+describe('albaranes (RN-60)', () => {
+  const note = (body: object, token = rec) => api('/api/delivery-notes', { method: 'POST', auth: token, body });
+  const getNote = async (id: number) => (await api(`/api/delivery-notes/${id}`, { auth: rec })).json;
+  const invFrom = (body: object, token = rec) => api('/api/invoices', { method: 'POST', auth: token, body });
+  const L = (description: string, unitPrice: number, quantity = 1) => ({ description, quantity, unitPrice, taxRate: 21 });
+
+  /** Reparación con presupuesto aprobado y la herramienta ya reparada. */
+  async function repaired(withQuote = true) {
+    const cid = await customer();
+    const t = await api('/api/tools', { method: 'POST', auth: rec, body: { customerId: cid, type: 'Taladro', brand: 'Bosch', model: 'AL1' } });
+    const r = await api('/api/repairs', { method: 'POST', auth: rec, body: { toolId: t.json.id, declaredFault: 'Falla', visualState: 'Ok' } });
+    if (withQuote) {
+      await api(`/api/repairs/${r.json.id}/transition`, { method: 'POST', auth: tec, body: { to: 'EN_REVISION' } });
+      await api(`/api/repairs/${r.json.id}/quote`, { method: 'PUT', auth: tec, body: { items: [{ type: 'LABOR', description: 'Mano de obra', quantity: 1, unitPrice: 40, taxRate: 21 }, { type: 'OTHER', description: 'Escobillas', quantity: 2, unitPrice: 10, taxRate: 21 }] } });
+      await prisma.quoteVersion.updateMany({ where: { quote: { repairId: r.json.id } }, data: { status: 'APROBADO' } });
+    }
+    return { id: r.json.id as number, cid };
+  }
+  const setStatus = (id: number, status: 'REPARADO' | 'LISTO_PARA_RETIRAR') => prisma.repair.update({ where: { id }, data: { status } });
+
+  it('se genera al entregar, valorado con el presupuesto aprobado, y solo uno por reparación', async () => {
+    const { id, cid } = await repaired();
+    expect((await note({ repairId: id })).json.code).toBe('REPAIR_NOT_READY'); // aún sin reparar
+    await setStatus(id, 'REPARADO');
+    const r = await note({ repairId: id, notes: 'Entregada con el maletín' });
+    expect(r.status).toBe(201);
+    expect(r.json.number).toMatch(/^ALB-\d{4}-\d{6}$/);
+    expect(r.json).toMatchObject({ status: 'PENDIENTE', customerId: cid, repairId: id, canInvoice: true, notes: 'Entregada con el maletín' });
+    expect(r.json.lines.map((l: { description: string }) => l.description)).toEqual(['Mano de obra', 'Escobillas']);
+    expect(Number(r.json.total)).toBe(72.6); // (40 + 20) × 1,21
+    expect(r.json.repair).toMatchObject({ tool: { brand: 'Bosch' } });
+    expect((await note({ repairId: id })).json.code).toBe('REPAIR_ALREADY_HAS_NOTE');
+    expect((await api(`/api/delivery-notes?repairId=${id}`, { auth: rec })).json).toHaveLength(1);
+    expect((await api(`/api/delivery-notes/${r.json.id}`, { auth: tec })).status).toBe(403); // el técnico no accede
+  });
+  it('sin presupuesto (garantía) va sin valorar; uno suelto exige líneas', async () => {
+    const { id } = await repaired(false);
+    await setStatus(id, 'LISTO_PARA_RETIRAR');
+    const w = await note({ repairId: id });
+    expect(w.json.lines).toHaveLength(0);
+    expect(Number(w.json.total)).toBe(0);
+    const cid = await customer();
+    expect((await note({ customerId: cid })).json.code).toBe('NO_LINES');
+    expect((await note({ customerId: cid, lines: [L('Venta', -5)] })).json.code).toBe('NEGATIVE_LINES');
+    const free = await note({ customerId: cid, lines: [L('Taladro nuevo', 100)] });
+    expect(free.status).toBe(201);
+    expect(free.json.repairId).toBeNull();
+  });
+  it('se edita y se anula mientras está pendiente', async () => {
+    const cid = await customer();
+    const n = (await note({ customerId: cid, lines: [L('A', 10)] })).json;
+    const up = await api(`/api/delivery-notes/${n.id}`, { method: 'PUT', auth: rec, body: { lines: [L('A', 10), L('B', 20)], notes: 'Revisado' } });
+    expect(up.json.lines).toHaveLength(2);
+    expect(Number(up.json.total)).toBe(36.3);
+    const v = (reason: string) => api(`/api/delivery-notes/${n.id}/void`, { method: 'POST', auth: rec, body: { reason } });
+    expect((await v('x')).status).toBe(400);
+    expect((await v('Emitido por error')).status).toBe(204);
+    expect((await v('Otra vez más')).json.code).toBe('NOT_PENDING');
+    expect((await api(`/api/delivery-notes/${n.id}`, { method: 'PUT', auth: rec, body: { notes: 'x' } })).json.code).toBe('NOTE_LOCKED');
+    expect((await invFrom({ deliveryNoteIds: [n.id] })).json.code).toBe('NOTE_VOIDED');
+    expect((await getNote(n.id)).canInvoice).toBe(false);
+  });
+  it('se factura: la factura toma sus líneas, el albarán queda enlazado y no se factura dos veces', async () => {
+    const cid = await customer();
+    const n = (await note({ customerId: cid, lines: [L('Reparación', 100)] })).json;
+    const inv = await invFrom({ deliveryNoteIds: [n.id] });
+    expect(inv.status).toBe(201);
+    expect(inv.json).toMatchObject({ customerId: cid, status: 'BORRADOR' });
+    expect(inv.json.lines[0].description).toBe('Reparación');
+    expect(inv.json.notes).toContain(n.number);
+    expect(inv.json.deliveryNotes).toEqual([{ id: n.id, number: n.number }]);
+    const after = await getNote(n.id);
+    expect(after).toMatchObject({ status: 'FACTURADO', canInvoice: false, invoice: { id: inv.json.id } });
+    expect((await invFrom({ deliveryNoteIds: [n.id] })).json.code).toBe('NOTE_ALREADY_INVOICED');
+    expect((await api(`/api/delivery-notes/${n.id}`, { method: 'PUT', auth: rec, body: { notes: 'x' } })).json.code).toBe('NOTE_LOCKED');
+    // Al eliminar el borrador el albarán vuelve a estar disponible.
+    await api(`/api/invoices/${inv.json.id}`, { method: 'DELETE', auth: rec });
+    expect(await getNote(n.id)).toMatchObject({ status: 'PENDIENTE', canInvoice: true, invoice: null });
+  });
+  it('agrupa varios albaranes del mismo cliente en una factura y no mezcla clientes', async () => {
+    const cid = await customer();
+    const a = (await note({ customerId: cid, lines: [L('Uno', 10)] })).json;
+    const b = (await note({ customerId: cid, lines: [L('Dos', 20), L('Tres', 30)] })).json;
+    const other = (await note({ customerId: await customer(), lines: [L('Ajeno', 5)] })).json;
+    expect((await invFrom({ deliveryNoteIds: [a.id, other.id] })).json.code).toBe('MIXED_CUSTOMERS');
+    const inv = await invFrom({ deliveryNoteIds: [a.id, b.id] });
+    expect(inv.status).toBe(201);
+    expect(inv.json.lines.map((l: { description: string }) => l.description)).toEqual(['Uno', 'Dos', 'Tres']);
+    expect(inv.json.notes).toContain(a.number);
+    expect(inv.json.notes).toContain(b.number);
+    expect((await getNote(a.id)).invoice.id).toBe(inv.json.id);
+    expect((await getNote(b.id)).invoice.id).toBe(inv.json.id);
+  });
+  it('facturar la reparación usa su albarán; uno sin valorar pide las líneas', async () => {
+    const { id } = await repaired();
+    await setStatus(id, 'REPARADO');
+    const n = (await note({ repairId: id })).json;
+    const inv = await invFrom({ repairId: id });
+    expect(inv.status).toBe(201);
+    expect(inv.json.deliveryNotes[0].id).toBe(n.id);
+    expect(Number(inv.json.total)).toBe(72.6);
+    expect(inv.json.repairId).toBe(id);
+
+    const w = await repaired(false);
+    await setStatus(w.id, 'REPARADO');
+    const free = (await note({ repairId: w.id })).json;
+    expect((await invFrom({ deliveryNoteIds: [free.id] })).json.code).toBe('NOTE_WITHOUT_LINES');
+    const manual = await invFrom({ deliveryNoteIds: [free.id], lines: [L('Revisión', 30)] });
+    expect(manual.status).toBe(201);
+    expect((await getNote(free.id)).status).toBe('FACTURADO');
+  });
+  it('dos albaranes a la vez de la misma reparación: solo se crea uno; y dos facturas de la misma reparación, solo una', async () => {
+    const { id } = await repaired();
+    await setStatus(id, 'REPARADO');
+    const a = await Promise.all([1, 2, 3].map(() => note({ repairId: id })));
+    expect(a.filter((x) => x.status === 201)).toHaveLength(1);
+    expect(a.filter((x) => x.json?.code === 'REPAIR_ALREADY_HAS_NOTE')).toHaveLength(2);
+    const w = await repaired();
+    const f = await Promise.all([1, 2, 3].map(() => invFrom({ repairId: w.id, lines: [L('Revisión', 30)] })));
+    expect(f.filter((x) => x.status === 201)).toHaveLength(1);
+  });
+  it('dos facturas a la vez del mismo albarán: solo prospera una', async () => {
+    const n = (await note({ customerId: await customer(), lines: [L('Pieza', 50)] })).json;
+    const r = await Promise.all([1, 2, 3].map(() => invFrom({ deliveryNoteIds: [n.id] })));
+    expect(r.filter((x) => x.status === 201)).toHaveLength(1);
+  });
+  it('si la factura se anula con una rectificativa el albarán se puede facturar de nuevo', async () => {
+    const n = (await note({ customerId: await customer(), lines: [L('Pieza', 50)] })).json;
+    const inv = (await issue((await invFrom({ deliveryNoteIds: [n.id] })).json.id)).json;
+    expect((await getNote(n.id)).canInvoice).toBe(false);
+    const rect = await api(`/api/invoices/${inv.id}/rectify`, { method: 'POST', auth: adm, body: { reason: 'Se factura de nuevo' } });
+    await issue(rect.json.id);
+    expect((await getNote(n.id))).toMatchObject({ status: 'FACTURADO', canInvoice: true });
+    const again = await invFrom({ deliveryNoteIds: [n.id] });
+    expect(again.status).toBe(201);
+    expect((await getNote(n.id)).invoice.id).toBe(again.json.id);
+  });
+  it('filtra por estado y texto', async () => {
+    const cid = await customer();
+    const a = (await note({ customerId: cid, lines: [L('A', 10)] })).json;
+    const b = (await note({ customerId: cid, lines: [L('B', 10)] })).json;
+    await invFrom({ deliveryNoteIds: [b.id] });
+    const ids = async (q: string) => (await api(`/api/delivery-notes?customerId=${cid}&${q}`, { auth: rec })).json.map((x: { id: number }) => x.id);
+    expect(await ids('status=PENDIENTE')).toEqual([a.id]);
+    expect(await ids('status=FACTURADO')).toEqual([b.id]);
+    expect((await api(`/api/delivery-notes?q=${a.number}`, { auth: rec })).json.map((x: { id: number }) => x.id)).toContain(a.id);
   });
 });

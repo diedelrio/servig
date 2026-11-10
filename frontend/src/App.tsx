@@ -25,6 +25,7 @@ import BankPage from './BankPage'
 import SepaPage from './SepaPages'
 import PurchasesPage from './PurchasesPage'
 import AccountingPage from './AccountingPage'
+import DeliveryNoteDetail, { DeliveryNotesPage, NewDeliveryNote } from './DeliveryNotes'
 import InvoiceDetail, { InvoicesPage, NewInvoice, PaymentsPage } from './Invoicing'
 import { PortalDiagram, PublicDiagram, StaffDiagram } from './DiagramPages'
 
@@ -35,6 +36,9 @@ export default function App() {
       <Route path="/admin/users" element={<AppLayout permission="user:read"><UsersPage /></AppLayout>} />
       <Route path="/customers" element={<AppLayout permission="customer:read"><CustomersPage /></AppLayout>} />
       <Route path="/customers/:id" element={<AppLayout permission="customer:read"><CustomerDetail /></AppLayout>} />
+      <Route path="/delivery-notes" element={<AppLayout permission="deliverynote:read"><DeliveryNotesPage /></AppLayout>} />
+      <Route path="/delivery-notes/new" element={<AppLayout permission="deliverynote:write"><NewDeliveryNote /></AppLayout>} />
+      <Route path="/delivery-notes/:id" element={<AppLayout permission="deliverynote:read"><DeliveryNoteDetail /></AppLayout>} />
       <Route path="/invoices" element={<AppLayout permission="invoice:read"><InvoicesPage /></AppLayout>} />
       <Route path="/admin/accounting" element={<AppLayout permission="accounting:read"><AccountingPage /></AppLayout>} />
       <Route path="/admin/purchases" element={<AppLayout permission="purchase:read"><PurchasesPage /></AppLayout>} />

@@ -10,7 +10,7 @@ import { listFor, summaries } from './payments.js';
 import type { LineIn } from './schemas.js';
 
 const D = Prisma.Decimal;
-const include = { lines: { orderBy: { position: 'asc' as const } }, customer: { select: { id: true, name: true, taxId: true } }, repair: { select: { id: true, number: true } }, rectifies: { select: { id: true, fullNumber: true } }, rectifications: { select: { id: true, fullNumber: true, status: true, total: true }, orderBy: { id: 'asc' as const } } };
+const include = { lines: { orderBy: { position: 'asc' as const } }, customer: { select: { id: true, name: true, taxId: true } }, repair: { select: { id: true, number: true } }, rectifies: { select: { id: true, fullNumber: true } }, deliveryNotes: { select: { id: true, number: true } }, rectifications: { select: { id: true, fullNumber: true, status: true, total: true }, orderBy: { id: 'asc' as const } } };
 type Db = Prisma.TransactionClient | typeof prisma;
 const fixed = (d: Prisma.Decimal) => d.toFixed(2);
 
@@ -45,6 +45,8 @@ async function load(id: number, db: Db = prisma) {
 /** Suma de las rectificativas emitidas sobre una factura (importe negativo). */
 const rectifiedSum = async (db: Db, invoiceId: number) => (await db.invoice.aggregate({ where: { rectifiesId: invoiceId, status: 'EMITIDA' }, _sum: { total: true } }))._sum.total ?? new D(0);
 const isCancelled = async (db: Db, invoiceId: number, total: Prisma.Decimal) => total.add(await rectifiedSum(db, invoiceId)).isZero();
+/** ¿Está la factura anulada del todo por rectificativas? (el albarán que facturaba vuelve a estar disponible). */
+export const isCancelledInvoice = (invoiceId: number, total: Prisma.Decimal) => isCancelled(prisma, invoiceId, total);
 
 type Row = Awaited<ReturnType<typeof load>>;
 async function view(inv: Row) {
@@ -82,16 +84,44 @@ export async function list(q: { status?: string; type?: string; customerId?: num
 export const get = async (id: number) => view(await load(id));
 
 /** Una reparación solo tiene una factura vigente: la que está en borrador o la emitida y no anulada del todo. */
-async function activeInvoiceOfRepair(repairId: number) {
-  const found = await prisma.invoice.findMany({ where: { repairId, type: { not: 'R1' } }, select: { id: true, fullNumber: true, total: true, status: true } });
-  for (const f of found) if (f.status === 'BORRADOR' || !(await isCancelled(prisma, f.id, f.total))) return f;
+async function activeInvoiceOfRepair(repairId: number, db: Db = prisma) {
+  const found = await db.invoice.findMany({ where: { repairId, type: { not: 'R1' } }, select: { id: true, fullNumber: true, total: true, status: true } });
+  for (const f of found) if (f.status === 'BORRADOR' || !(await isCancelled(db, f.id, f.total))) return f;
   return null;
 }
 
-type DraftInput = { customerId?: number; repairId?: number; type?: 'F1' | 'F2'; lines?: LineIn[]; notes?: string; paymentMethod?: string; dueDate?: string };
+type DraftInput = { customerId?: number; repairId?: number; deliveryNoteIds?: number[]; type?: 'F1' | 'F2'; lines?: LineIn[]; notes?: string; paymentMethod?: string; dueDate?: string };
 const toDate = (d?: string) => (d ? new Date(`${d}T00:00:00`) : null);
 
-export async function createDraft(userId: number, input: DraftInput) {
+/** Las líneas de los albaranes que se facturan, en el orden pedido; todos deben ser del mismo cliente. */
+async function fromDeliveryNotes(input: DraftInput) {
+  const ids = [...new Set(input.deliveryNoteIds ?? [])];
+  const notes = await prisma.deliveryNote.findMany({ where: { id: { in: ids } }, include: { lines: { orderBy: { position: 'asc' } } } });
+  if (notes.length !== ids.length) throw new HttpError(404, 'Algún albarán no existe');
+  if (new Set(notes.map((n) => n.customerId)).size > 1 || (input.customerId && notes.some((n) => n.customerId !== input.customerId))) throw new HttpError(409, 'Los albaranes son de clientes distintos: facture cada cliente por separado', 'MIXED_CUSTOMERS');
+  const repairIds = [...new Set(notes.map((n) => n.repairId))];
+  const label = notes.map((n) => n.number).join(', ');
+  return {
+    ids, customerId: notes[0].customerId, repairId: repairIds.length === 1 ? repairIds[0] ?? undefined : undefined,
+    lines: notes.flatMap((n) => n.lines.map((l) => ({ description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unitPrice), taxRate: Number(l.taxRate) }))),
+    notes: [input.notes, `Albarán${notes.length > 1 ? 'es' : ''}: ${label}`].filter(Boolean).join(' · '),
+  };
+}
+
+export async function createDraft(userId: number, rawInput: DraftInput) {
+  let input = rawInput;
+  let noteIds: number[] = [];
+  if (!input.deliveryNoteIds?.length && input.repairId && !input.lines) {
+    // Se factura lo que se entregó: si la reparación ya tiene albarán pendiente, esa es la base de la factura.
+    const note = await prisma.deliveryNote.findFirst({ where: { repairId: input.repairId, status: 'PENDIENTE' }, select: { id: true } });
+    if (note) input = { ...input, deliveryNoteIds: [note.id] };
+  }
+  if (input.deliveryNoteIds?.length) {
+    const n = await fromDeliveryNotes(input);
+    noteIds = n.ids;
+    input = { ...input, customerId: n.customerId, repairId: n.repairId, lines: input.lines ?? n.lines, notes: n.notes };
+    if (!input.lines?.length) throw new HttpError(409, 'El albarán no está valorado: indique las líneas a facturar', 'NOTE_WITHOUT_LINES');
+  }
   let customerId = input.customerId;
   let lines = input.lines;
   if (input.repairId) {
@@ -113,15 +143,34 @@ export async function createDraft(userId: number, input: DraftInput) {
   const type = input.type ?? (customer.taxId ? 'F1' : 'F2');
   checkSigns(type, lines);
   const t = totalsOf(lines);
-  const inv = await prisma.invoice.create({
+  const inv = await prisma.$transaction(async (tx) => {
+    if (input.repairId) {
+      // Dos peticiones a la vez no pueden dejar dos facturas vigentes de la misma reparación.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(7007, ${input.repairId}::int)`;
+      const other = await activeInvoiceOfRepair(input.repairId, tx);
+      if (other) throw new HttpError(409, `La reparación ya tiene factura${other.fullNumber ? ` (${other.fullNumber})` : ' en borrador'}: para corregirla emita una rectificativa`, 'REPAIR_ALREADY_INVOICED');
+    }
+    if (noteIds.length) {
+      // Un albarán solo va a una factura a la vez: se comprueba y se enlaza bajo bloqueo para que dos borradores simultáneos no lo repitan.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(7005)`;
+      const notes = await tx.deliveryNote.findMany({ where: { id: { in: noteIds } }, include: { invoice: { select: { id: true, status: true, total: true } } } });
+      for (const n of notes) {
+        if (n.status === 'ANULADO') throw new HttpError(409, `${n.number}: el albarán está anulado`, 'NOTE_VOIDED');
+        if (n.status === 'FACTURADO' && !(n.invoice && n.invoice.status === 'EMITIDA' && (await isCancelled(tx, n.invoice.id, n.invoice.total)))) throw new HttpError(409, `${n.number}: el albarán ya está facturado`, 'NOTE_ALREADY_INVOICED');
+      }
+    }
+    const created = await tx.invoice.create({
     data: {
       type, customerId: customer.id, repairId: input.repairId, createdById: userId, notes: input.notes || null, paymentMethod: input.paymentMethod || null, dueDate: toDate(input.dueDate),
       subtotal: t.subtotal, taxTotal: t.taxTotal, total: t.total, taxBreakdown: t.breakdown, lines: { create: lineRows(t.computed) },
     },
     include,
+    });
+    if (noteIds.length) await tx.deliveryNote.updateMany({ where: { id: { in: noteIds } }, data: { status: 'FACTURADO', invoiceId: created.id } });
+    return created;
   });
-  await audit('INVOICE_DRAFT_CREATED', 'Invoice', inv.id, userId, { customerId: customer.id, repairId: input.repairId ?? null, total: fixed(t.total) });
-  return view(inv);
+  await audit('INVOICE_DRAFT_CREATED', 'Invoice', inv.id, userId, { customerId: customer.id, repairId: input.repairId ?? null, total: fixed(t.total), ...(noteIds.length ? { deliveryNoteIds: noteIds } : {}) });
+  return view(noteIds.length ? await load(inv.id) : inv); // con albaranes, se relee para que traiga el enlace recién hecho
 }
 
 const requireDraft = (inv: { status: InvoiceStatus }) => {
@@ -152,7 +201,10 @@ export async function updateDraft(userId: number, id: number, input: Omit<DraftI
 export async function deleteDraft(userId: number, id: number) {
   const inv = await load(id);
   requireDraft(inv);
-  await prisma.invoice.delete({ where: { id } }); // las líneas caen en cascada
+  await prisma.$transaction([
+    prisma.deliveryNote.updateMany({ where: { invoiceId: id }, data: { invoiceId: null, status: 'PENDIENTE' } }), // los albaranes que iba a facturar quedan libres
+    prisma.invoice.delete({ where: { id } }), // las líneas caen en cascada
+  ]);
   await audit('INVOICE_DRAFT_DELETED', 'Invoice', id, userId, { total: fixed(inv.total) });
 }
 

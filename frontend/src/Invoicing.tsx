@@ -6,18 +6,19 @@ import { useAuth } from './auth'
 import { Loading } from './Spinner'
 import { fmtDateTime } from './status'
 
-const eur = (n: string | number) => `${Number(n).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`
-const day = (d: string | null) => (d ? new Date(d).toLocaleDateString('es-ES') : '—')
+export const eur = (n: string | number) => `${Number(n).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`
+export const day = (d: string | null) => (d ? new Date(d).toLocaleDateString('es-ES') : '—')
 const TYPE: Record<string, string> = { F1: 'Factura', F2: 'Factura simplificada', R1: 'Factura rectificativa' }
 const PAYMENT: Record<string, string> = { EFECTIVO: 'Efectivo', TARJETA: 'Tarjeta', SEPA: 'Domiciliación SEPA', TRANSFERENCIA: 'Transferencia' }
 
-type Line = { description: string; quantity: string; unitPrice: string; taxRate: string }
-type LineView = { id: number; description: string; quantity: string; unitPrice: string; taxRate: string; lineNet: string; lineTax: string }
+export type Line = { description: string; quantity: string; unitPrice: string; taxRate: string }
+export type LineView = { id: number; description: string; quantity: string; unitPrice: string; taxRate: string; lineNet: string; lineTax: string }
 type Addr = { line1: string; line2: string | null; postalCode: string | null; city: string | null; province: string | null }
 type Party = { name: string; taxId: string; address?: Addr | string | null; phone?: string | null; website?: string | null }
 type Invoice = {
   id: number; fullNumber: string | null; type: 'F1' | 'F2' | 'R1'; status: 'BORRADOR' | 'EMITIDA'; customerId: number; repairId: number | null
   customer: { id: number; name: string; taxId: string | null }; repair: { id: number; number: string } | null
+  deliveryNotes: { id: number; number: string }[]
   rectifies: { id: number; fullNumber: string | null } | null; rectifications: { id: number; fullNumber: string | null; status: string; total: string }[]
   rectifyReason: string | null; issuer: Party | null; recipient: Party | null; issuedAt: string | null; dueDate: string | null; paymentMethod: string | null; notes: string | null
   subtotal: string; taxTotal: string; total: string; taxBreakdown: { rate: string; base: string; tax: string }[] | null; lines: LineView[]
@@ -30,9 +31,9 @@ const PAY_LABEL: Record<Pay['status'], string> = { PENDIENTE: 'Pendiente', PARCI
 const PayBadge = ({ p }: { p: Pay | null }) => (p ? <><span className="badge">{PAY_LABEL[p.status]}</span>{p.overdue && <> <span className="badge disabled">Vencida</span></>}</> : null)
 type Row = { payment: Pay | null; id: number; fullNumber: string | null; type: Invoice['type']; status: Invoice['status']; issuedAt: string | null; total: string; customer: { id: number; name: string }; repair: { id: number; number: string } | null }
 
-const blank = (): Line => ({ description: '', quantity: '1', unitPrice: '0', taxRate: '21' })
-const toLine = (l: LineView): Line => ({ description: l.description, quantity: String(Number(l.quantity)), unitPrice: String(Number(l.unitPrice)), taxRate: String(Number(l.taxRate)) })
-const payload = (ls: Line[]) => ls.map((l) => ({ description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unitPrice), taxRate: Number(l.taxRate) }))
+export const blank = (): Line => ({ description: '', quantity: '1', unitPrice: '0', taxRate: '21' })
+export const toLine = (l: LineView): Line => ({ description: l.description, quantity: String(Number(l.quantity)), unitPrice: String(Number(l.unitPrice)), taxRate: String(Number(l.taxRate)) })
+export const payload = (ls: Line[]) => ls.map((l) => ({ description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unitPrice), taxRate: Number(l.taxRate) }))
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
 /** Vista previa de los totales mientras se escribe (la cifra oficial la calcula el servidor al guardar). */
 function preview(ls: Line[]) {
@@ -41,7 +42,7 @@ function preview(ls: Line[]) {
   return { net: round2(net), tax: round2(tax), total: round2(net + tax) }
 }
 
-function LinesEditor({ lines, onChange, error }: { lines: Line[]; onChange: (l: Line[]) => void; error?: ApiError | null }) {
+export function LinesEditor({ lines, onChange, error }: { lines: Line[]; onChange: (l: Line[]) => void; error?: ApiError | null }) {
   const set = (i: number, k: keyof Line, v: string) => onChange(lines.map((l, j) => (j === i ? { ...l, [k]: v } : l)))
   const t = preview(lines)
   const f = error?.fields ?? {}
@@ -128,19 +129,20 @@ export function NewInvoice() {
   const nav = useNavigate()
   const [sp] = useSearchParams()
   const repairId = sp.get('repairId') ? Number(sp.get('repairId')) : undefined
+  const noteIds = sp.get('notes') ? sp.get('notes')!.split(',').map(Number).filter(Boolean) : undefined
   const [customerId, setCustomerId] = useState<number | undefined>(sp.get('customerId') ? Number(sp.get('customerId')) : undefined)
   const [search, setSearch] = useState('')
   const [found, setFound] = useState<Cust[]>([])
   const [picked, setPicked] = useState<Cust | null>(null)
   const [lines, setLines] = useState<Line[]>([blank()])
   const [error, setError] = useState<ApiError | null>(null)
-  const [trying, setTrying] = useState(!!repairId)
+  const [trying, setTrying] = useState(!!repairId || !!noteIds)
 
   const create = useCallback(async (body: object) => {
     setError(null)
     try { nav(`/invoices/${(await api.post<{ id: number }>('/invoices', body)).data.id}`, { replace: true }) } catch (e) { setError(apiError(e)); setTrying(false) }
   }, [nav])
-  useEffect(() => { if (repairId) void create({ repairId }) }, [repairId, create])
+  useEffect(() => { if (noteIds) void create({ deliveryNoteIds: noteIds }); else if (repairId) void create({ repairId }) }, [repairId, noteIds?.join(','), create]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!customerId || picked) return
     api.get<Cust>(`/customers/${customerId}`).then((r) => setPicked(r.data)).catch(() => {})
@@ -152,13 +154,14 @@ export function NewInvoice() {
   }, [search])
 
   if (trying) return <Loading text="Preparando la factura…" />
-  const submit = (e: FormEvent) => { e.preventDefault(); void create({ ...(repairId ? { repairId } : { customerId }), lines: payload(lines) }) }
+  const submit = (e: FormEvent) => { e.preventDefault(); void create({ ...(noteIds ? { deliveryNoteIds: noteIds } : repairId ? { repairId } : { customerId }), lines: payload(lines) }) }
   return (
     <section>
       <h1>Nueva factura</h1>
+      {noteIds && error?.code === 'NOTE_WITHOUT_LINES' && <p className="callout">El albarán no está valorado (por ejemplo, una reparación en garantía). Indique a mano lo que se factura.</p>}
       {repairId && error?.code === 'NO_APPROVED_QUOTE' && <p className="callout">La reparación no tiene un presupuesto aprobado. Indique a mano lo que se factura.</p>}
       <form className="panel grid1" onSubmit={submit}>
-        {!repairId && (
+        {!repairId && !noteIds && (
           <div>
             {picked ? <p>Cliente: <b>{picked.name}</b> {picked.taxId ?? <span className="muted">(sin NIF: saldrá como factura simplificada)</span>} <button type="button" className="link" onClick={() => { setPicked(null); setCustomerId(undefined) }}>Cambiar</button></p> : (
               <label>Cliente
@@ -169,8 +172,8 @@ export function NewInvoice() {
           </div>
         )}
         <LinesEditor lines={lines} onChange={setLines} error={error} />
-        {error && error.code !== 'NO_APPROVED_QUOTE' && <p className="error">{error.message}</p>}
-        <div className="row"><button disabled={(!repairId && !customerId) || lines.some((l) => !l.description.trim())}>Crear borrador</button><Link to="/invoices">Cancelar</Link></div>
+        {error && error.code !== 'NO_APPROVED_QUOTE' && error.code !== 'NOTE_WITHOUT_LINES' && <p className="error">{error.message}</p>}
+        <div className="row"><button disabled={(!repairId && !noteIds && !customerId) || lines.some((l) => !l.description.trim())}>Crear borrador</button><Link to="/invoices">Cancelar</Link></div>
       </form>
     </section>
   )
@@ -192,6 +195,7 @@ function InvoiceSheet({ inv }: { inv: Invoice }) {
       {rec ? <p>Cliente: <b>{rec.name}</b> · NIF {rec.taxId}{addr(rec.address) && ` · ${addr(rec.address)}`}</p> : <p>Cliente: <b>{inv.customer.name}</b></p>}
       {inv.rectifies && <p>Rectifica la factura <b>{inv.rectifies.fullNumber}</b>. Motivo: {inv.rectifyReason}</p>}
       {inv.repair && <p>Reparación: <b>{inv.repair.number}</b></p>}
+      {inv.deliveryNotes.length > 0 && <p>Albarán{inv.deliveryNotes.length > 1 ? 'es' : ''}: <b>{inv.deliveryNotes.map((d) => d.number).join(', ')}</b></p>}
       <div className="scroll">
         <table className="rtable">
           <thead><tr><th>Descripción</th><th>Cant.</th><th>Precio</th><th>IVA</th><th>Importe</th></tr></thead>
@@ -388,7 +392,7 @@ export default function InvoiceDetail() {
         <h1>{TYPE[inv.type]} <span className="badge">Borrador</span></h1>
         <Link to="/invoices">← Facturas</Link>
       </div>
-      <p>Cliente: <Link to={`/customers/${inv.customer.id}`}>{inv.customer.name}</Link> {inv.customer.taxId ?? <span className="muted">(sin NIF)</span>}{inv.repair && <> · Reparación <Link to={`/repairs/${inv.repair.id}`}>{inv.repair.number}</Link></>}{inv.rectifies && <> · Rectifica <Link to={`/invoices/${inv.rectifies.id}`}>{inv.rectifies.fullNumber}</Link> ({inv.rectifyReason})</>}</p>
+      <p>Cliente: <Link to={`/customers/${inv.customer.id}`}>{inv.customer.name}</Link> {inv.customer.taxId ?? <span className="muted">(sin NIF)</span>}{inv.repair && <> · Reparación <Link to={`/repairs/${inv.repair.id}`}>{inv.repair.number}</Link></>}{inv.deliveryNotes.map((d) => <span key={d.id}> · Albarán <Link to={`/delivery-notes/${d.id}`}>{d.number}</Link></span>)}{inv.rectifies && <> · Rectifica <Link to={`/invoices/${inv.rectifies.id}`}>{inv.rectifies.fullNumber}</Link> ({inv.rectifyReason})</>}</p>
       {info && <p className="ok">{info}</p>}
       <form className="panel grid1" onSubmit={save}>
         <LinesEditor lines={lines} onChange={setLines} error={error} />

@@ -31,6 +31,7 @@ export async function cleanup(prisma: PrismaClient, domain: string) {
   await prisma.sepaBatchItem.deleteMany({ where: { OR: [{ invoice: { customerId: { in: cIds } } }, { mandate: { customerId: { in: cIds } } }] } });
   await prisma.sepaBatch.deleteMany({ where: { createdById: { in: uIds }, items: { none: {} } } });
   await prisma.sepaMandate.deleteMany({ where: { customerId: { in: cIds } } });
+  await prisma.deliveryNote.deleteMany({ where: { OR: [{ customerId: { in: cIds } }, { repairId: { in: rIds } }] } }); // sus líneas caen en cascada
   const inv = { OR: [{ customerId: { in: cIds } }, { repairId: { in: rIds } }] };
   if (await prisma.invoice.count({ where: inv })) {
     await prisma.bankTransaction.updateMany({ where: { payment: { invoice: inv } }, data: { paymentId: null, status: 'PENDIENTE' } });

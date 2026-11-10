@@ -162,6 +162,7 @@ export function QuotePanel({ repair, onChange }: { repair: RepairFull; onChange:
       <div className="row between">
         <h2>Presupuesto {cur && <span className="badge">v{cur.version} · {QSTATUS[cur.status]}</span>}</h2>
         {cur && <Link className="btn" to={`/repairs/${repair.id}/quote/print`}>Imprimir presupuesto</Link>}
+        {can('deliverynote:read') && ['REPARADO', 'LISTO_PARA_RETIRAR', 'ENTREGADO'].includes(repair.status) && <Link className="btn" to={`/delivery-notes/new?repairId=${repair.id}`}>Albarán</Link>}
         {cur?.status === 'APROBADO' && can('invoice:write') && <Link className="btn" to={`/invoices/new?repairId=${repair.id}`}>Facturar</Link>}
         {canNewVersion && <button disabled={busy} onClick={() => run(() => api.post(`/repairs/${repair.id}/quote/new-version`), 'Nueva versión creada.')}>Crear nueva versión</button>}
       </div>

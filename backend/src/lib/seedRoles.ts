@@ -9,6 +9,8 @@ const PRICELIST_ADMIN = ['pricelist:read', 'pricelist:write', 'pricelist:import'
 const STOCK_WRITE = ['stock:read', 'stock:write'];
 const ORDERS = ['brandorder:read', 'brandorder:write'];
 // Facturación (RN-52): recepción prepara borradores; emitir y rectificar es del ADMIN (la factura emitida es inmutable).
+// Albaranes (RN-60): documento de entrega entre el resguardo y la factura; lo hace quien entrega la herramienta.
+const DELIVERY_NOTES = ['deliverynote:read', 'deliverynote:write'];
 const INVOICE_DRAFT = ['invoice:read', 'invoice:write'];
 const PAYMENTS = ['payment:read', 'payment:write'];
 // Tesorería (RN-56): el extracto del banco y la conciliación son del ADMIN.
@@ -22,8 +24,8 @@ const ACCOUNTING = ['accounting:read'];
 // Anular un cobro ya registrado mueve dinero: solo el ADMIN (RN-55).
 const INVOICE_ALL = [...INVOICE_DRAFT, 'invoice:issue', ...PAYMENTS, 'payment:void'];
 const GRANTS: Record<string, string[]> = {
-  ADMIN: ['user:read', 'user:create', 'user:update', ...CUSTOMER_TOOL, 'repair:read', 'repair:create', 'repair:attach', 'repair:transition', 'diagnosis:create', 'quote:read', 'quote:write', 'part:read', 'part:write', 'audit:read', 'emaillog:read', 'emaillog:retry', 'dashboard:read', 'settings:read', 'settings:update', 'repair:accounting', 'customer:export', ...PRICELIST_ADMIN, ...STOCK_WRITE, ...ORDERS, ...INVOICE_ALL, ...BANK, ...SEPA, ...PURCHASES, ...ACCOUNTING],
-  RECEPCION: [...CUSTOMER_TOOL, 'repair:read', 'repair:create', 'repair:attach', 'repair:transition', 'quote:read', 'part:read', 'dashboard:read', 'repair:accounting', 'pricelist:read', ...STOCK_WRITE, ...ORDERS, ...INVOICE_DRAFT, ...PAYMENTS],
+  ADMIN: ['user:read', 'user:create', 'user:update', ...CUSTOMER_TOOL, 'repair:read', 'repair:create', 'repair:attach', 'repair:transition', 'diagnosis:create', 'quote:read', 'quote:write', 'part:read', 'part:write', 'audit:read', 'emaillog:read', 'emaillog:retry', 'dashboard:read', 'settings:read', 'settings:update', 'repair:accounting', 'customer:export', ...PRICELIST_ADMIN, ...STOCK_WRITE, ...ORDERS, ...INVOICE_ALL, ...BANK, ...SEPA, ...PURCHASES, ...ACCOUNTING, ...DELIVERY_NOTES],
+  RECEPCION: [...CUSTOMER_TOOL, 'repair:read', 'repair:create', 'repair:attach', 'repair:transition', 'quote:read', 'part:read', 'dashboard:read', 'repair:accounting', 'pricelist:read', ...STOCK_WRITE, ...ORDERS, ...INVOICE_DRAFT, ...PAYMENTS, ...DELIVERY_NOTES],
   TECNICO: ['customer:read', 'tool:read', 'repair:read', 'repair:attach', 'repair:transition', 'diagnosis:create', 'quote:read', 'quote:write', 'part:read', 'part:write', 'dashboard:read', 'pricelist:read', 'stock:read'],
   CLIENTE: [],
 };

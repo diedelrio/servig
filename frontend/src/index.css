@@ -480,5 +480,8 @@ table.rules textarea { width: 100%; }
   /* El spinner no puede quedarse quieto (sería un círculo sin significado): con «reducir movimiento» gira más despacio, no se detiene. */
   .spinner { animation-duration: 1.6s !important; }
 }
+.sign-row { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin-top: 2rem; }
+.sign-box { min-height: 110px; display: flex; align-items: flex-end; padding: 0.5rem; border: 1px solid var(--border); border-radius: 12px; }
+.sign-box span { color: var(--muted); font-size: 0.8rem; }
 .rtable td { white-space: nowrap; }
 .rtable td:first-child { white-space: normal; }
