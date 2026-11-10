@@ -95,7 +95,7 @@ function AdminSidebar() {
               {/* La cabecera del grupo despliega o pliega su submenú con un clic (visible con la barra expandida). */}
               <button type="button" title={n.label} aria-expanded={!!openGroups[n.label]}
                 onClick={() => setOpenGroups({ ...openGroups, [n.label]: !openGroups[n.label] })}
-                className={`admin-sidebar__item admin-sidebar__group-button${pathname.startsWith(n.prefix) ? ' active' : ''}`}>
+                className={`admin-sidebar__item admin-sidebar__group-button${n.prefixes.some((p) => pathname.startsWith(p)) ? ' active' : ''}`}>
                 <span className="admin-sidebar__icon"><n.icon aria-hidden /></span>
                 <span className="admin-sidebar__label">{n.label}</span>
                 <HiChevronDown className={`admin-sidebar__chevron${openGroups[n.label] ? ' open' : ''}`} aria-hidden />

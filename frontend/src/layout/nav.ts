@@ -15,34 +15,48 @@ export type NavItem = {
   /** Permiso necesario para verlo (solo personal). */
   can?: string
 }
-export type NavGroup = { label: string; icon: IconType; prefix: string; children: NavItem[] }
+export type NavGroup = { label: string; icon: IconType; prefixes: string[]; children: NavItem[] }
 export const isGroup = (n: NavItem | NavGroup): n is NavGroup => 'children' in n
 
 /** Portal del taller (ADMIN, RECEPCION, TECNICO). Cada ítem aparece solo si el usuario tiene el permiso. */
 export const STAFF_NAV: (NavItem | NavGroup)[] = [
+  // Taller: el trabajo del día a día.
   { to: '/', label: 'Inicio', icon: FaHome, end: true, can: 'dashboard:read' },
   { to: '/repairs', label: 'Reparaciones', icon: FaWrench, can: 'repair:read' },
   { to: '/customers', label: 'Clientes', icon: FaUsers, can: 'customer:read' },
-  { to: '/invoices', label: 'Facturas', icon: FaFileInvoiceDollar, can: 'invoice:read' },
-  { to: '/payments', label: 'Cobros', icon: FaCashRegister, can: 'payment:read' },
   { to: '/despieces', label: 'Despieces', icon: FaCubes, can: 'repair:read' },
+  // Almacén: lo que se vende y se repone.
   {
-    label: 'Administración', icon: FaCog, prefix: '/admin',
+    label: 'Almacén', icon: FaWarehouse, prefixes: ['/admin/pricelist', '/admin/stock', '/admin/brand-orders'],
     children: [
-      { to: '/admin/users', label: 'Usuarios', icon: FaUserAlt, can: 'user:read' },
       { to: '/admin/pricelist', label: 'Lista de precios', icon: FaDollarSign, can: 'pricelist:read' },
       { to: '/admin/stock', label: 'Stock', icon: FaWarehouse, can: 'stock:read' },
       { to: '/admin/brand-orders', label: 'Pedidos a marcas', icon: FaTruck, can: 'brandorder:read' },
-      { to: '/admin/accounting', label: 'Gestoría', icon: FaFileExport, can: 'accounting:read' },
-      { to: '/admin/purchases', label: 'Compras', icon: FaShoppingCart, can: 'purchase:read' },
+    ],
+  },
+  // Finanzas: de lo que se factura y se cobra a lo que se compra, se paga y se entrega a la gestoría.
+  {
+    label: 'Finanzas', icon: FaFileInvoiceDollar, prefixes: ['/invoices', '/payments', '/admin/sepa', '/admin/bank', '/admin/purchases', '/admin/accounting'],
+    children: [
+      { to: '/invoices', label: 'Facturas', icon: FaFileInvoiceDollar, can: 'invoice:read' },
+      { to: '/payments', label: 'Cobros', icon: FaCashRegister, can: 'payment:read' },
       { to: '/admin/sepa', label: 'Remesas SEPA', icon: FaMoneyCheckAlt, can: 'sepa:read' },
       { to: '/admin/bank', label: 'Banco', icon: FaUniversity, can: 'bank:read' },
+      { to: '/admin/purchases', label: 'Compras', icon: FaShoppingCart, can: 'purchase:read' },
+      { to: '/admin/accounting', label: 'Gestoría', icon: FaFileExport, can: 'accounting:read' },
+    ],
+  },
+  // Administración: personas y control del sistema.
+  {
+    label: 'Administración', icon: FaCog, prefixes: ['/admin/users', '/admin/emails', '/admin/audit'],
+    children: [
+      { to: '/admin/users', label: 'Usuarios', icon: FaUserAlt, can: 'user:read' },
       { to: '/admin/emails', label: 'Correos', icon: MdOutlineMarkEmailRead, can: 'emaillog:read' },
       { to: '/admin/audit', label: 'Auditoría', icon: FaClipboardCheck, can: 'audit:read' },
     ],
   },
   {
-    label: 'Configuración', icon: FaSlidersH, prefix: '/config',
+    label: 'Configuración', icon: FaSlidersH, prefixes: ['/config'],
     children: [
       { to: '/config/catalogs', label: 'Catálogos', icon: FaBoxes, can: 'settings:read' },
       { to: '/config/params', label: 'Parámetros', icon: FaSlidersH, can: 'settings:read' },
