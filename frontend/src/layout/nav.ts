@@ -1,5 +1,5 @@
 import type { IconType } from 'react-icons'
-import { FaFileExport, FaShoppingCart, FaUniversity, FaMoneyCheckAlt, FaCashRegister, FaFileInvoiceDollar, FaClipboardCheck, FaPlusCircle, FaCog, FaHome, FaBoxes, FaCubes, FaDollarSign, FaTruck, FaWarehouse, FaServer, FaSlidersH, FaTools, FaUserAlt, FaUsers, FaWrench } from 'react-icons/fa'
+import { FaClipboardList, FaFileExport, FaShoppingCart, FaUniversity, FaMoneyCheckAlt, FaCashRegister, FaFileInvoiceDollar, FaClipboardCheck, FaPlusCircle, FaCog, FaHome, FaBoxes, FaCubes, FaDollarSign, FaTruck, FaWarehouse, FaServer, FaSlidersH, FaTools, FaUserAlt, FaUsers, FaWrench } from 'react-icons/fa'
 import { MdOutlineMarkEmailRead } from 'react-icons/md'
 
 export type NavItem = {
@@ -36,8 +36,9 @@ export const STAFF_NAV: (NavItem | NavGroup)[] = [
   },
   // Finanzas: de lo que se factura y se cobra a lo que se compra, se paga y se entrega a la gestoría.
   {
-    label: 'Finanzas', icon: FaFileInvoiceDollar, prefixes: ['/invoices', '/payments', '/admin/sepa', '/admin/bank', '/admin/purchases', '/admin/accounting'],
+    label: 'Finanzas', icon: FaFileInvoiceDollar, prefixes: ['/delivery-notes', '/invoices', '/payments', '/admin/sepa', '/admin/bank', '/admin/purchases', '/admin/accounting'],
     children: [
+      { to: '/delivery-notes', label: 'Albaranes', icon: FaClipboardList, can: 'deliverynote:read' },
       { to: '/invoices', label: 'Facturas', icon: FaFileInvoiceDollar, can: 'invoice:read' },
       { to: '/payments', label: 'Cobros', icon: FaCashRegister, can: 'payment:read' },
       { to: '/admin/sepa', label: 'Remesas SEPA', icon: FaMoneyCheckAlt, can: 'sepa:read' },

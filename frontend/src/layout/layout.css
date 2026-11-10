@@ -104,11 +104,14 @@
 .admin-portal-body:has(.admin-sidebar:hover) { grid-template-columns: var(--admin-sidebar-expanded) minmax(0, 1fr); }
 .admin-sidebar {
   position: sticky; top: var(--admin-header-h); z-index: 900;
-  height: calc(100vh - var(--admin-header-h)); padding: 1rem 0.7rem;
+  height: calc(100vh - var(--admin-header-h)); height: calc(100dvh - var(--admin-header-h)); padding: 1rem 0.7rem;
   background: var(--glass); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
-  border-right: 1px solid var(--hairline); overflow: hidden;
+  border-right: 1px solid var(--hairline);
+  /* En pantallas bajas el menú es más alto que la ventana: se desplaza por dentro (sin barra visible) en vez de cortarse. */
+  overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none;
   transition: box-shadow 0.24s var(--ease);
 }
+.admin-sidebar::-webkit-scrollbar { display: none; }
 .admin-sidebar:hover { box-shadow: 8px 0 30px rgba(0, 0, 0, 0.08); }
 .admin-sidebar__nav { display: flex; flex-direction: column; align-items: center; gap: 0.25rem; }
 .admin-sidebar__group { width: 100%; display: flex; flex-direction: column; align-items: center; }
@@ -141,7 +144,9 @@
 .admin-mobile-nav__button:hover:not(:disabled) { background: var(--fill-hover); color: var(--ink); box-shadow: none; }
 .admin-mobile-nav__panel {
   position: absolute; top: calc(100% + 0.7rem); right: 0; z-index: 1200;
-  width: min(86vw, 320px); max-height: calc(100vh - 84px); overflow-y: auto; padding: 0.5rem;
+  width: min(86vw, 320px); max-height: calc(100vh - 84px); max-height: calc(100dvh - 84px); overflow-y: auto; padding: 0.5rem;
+  /* dvh: en el móvil 100vh incluye la barra del navegador y dejaba el final del menú fuera de la vista; contain: el gesto de bajar no arrastra la página de atrás. */
+  overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y;
   background: var(--glass-strong); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
   border: 0; border-radius: 20px; box-shadow: var(--shadow-lg);
 }

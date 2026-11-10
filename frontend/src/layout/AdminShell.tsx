@@ -34,7 +34,7 @@ function AdminMobileNav() {
             isGroup(n) ? (
               <div key={n.label}>
                 <button type="button" className="admin-mobile-nav__item" aria-expanded={isOpen(n)}
-                  onClick={() => setGroupOpen({ ...groupOpen, [n.label]: !isOpen(n) })}>
+                  onClick={() => setGroupOpen({ [n.label]: !isOpen(n) })}>
                   <span className="admin-mobile-nav__icon"><n.icon aria-hidden /></span>
                   {n.label}
                   <HiChevronDown className={`admin-mobile-nav__chevron${isOpen(n) ? ' open' : ''}`} aria-hidden />
@@ -94,7 +94,7 @@ function AdminSidebar() {
             <div key={n.label} className="admin-sidebar__group">
               {/* La cabecera del grupo despliega o pliega su submenú con un clic (visible con la barra expandida). */}
               <button type="button" title={n.label} aria-expanded={!!openGroups[n.label]}
-                onClick={() => setOpenGroups({ ...openGroups, [n.label]: !openGroups[n.label] })}
+                onClick={() => setOpenGroups({ [n.label]: !openGroups[n.label] })}
                 className={`admin-sidebar__item admin-sidebar__group-button${n.prefixes.some((p) => pathname.startsWith(p)) ? ' active' : ''}`}>
                 <span className="admin-sidebar__icon"><n.icon aria-hidden /></span>
                 <span className="admin-sidebar__label">{n.label}</span>
