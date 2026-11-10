@@ -8,7 +8,7 @@ type Kind = 'parts' | 'products'
 type Row = {
   id: number; active: boolean; brandName: string; ean: string | null
   material?: string; nameEs?: string; code?: string; name?: string
-  onHand: number; reserved: number; available: number; minimum: number; location: string | null; low: boolean
+  onHand: number; reserved: number; available: number; minimum: number; orderUnit?: number; location: string | null; low: boolean
 }
 type Page = { total: number; page: number; pageSize: number; items: Row[] }
 type Move = { id: number; kind: string; quantity: number; balanceAfter: number; reason: string | null; userName: string | null; repairId: number | null; createdAt: string }
@@ -91,7 +91,7 @@ function StockTab({ kind }: { kind: Kind }) {
   const saveSettings = async (e: FormEvent<HTMLFormElement>, r: Row) => {
     e.preventDefault()
     const f = new FormData(e.currentTarget)
-    try { await api.patch(`/stock/${kind}/${r.id}`, { minimum: Number(f.get('minimum')), location: String(f.get('location') ?? '').trim() || null }); setPanel(null); load() } catch (er) { setError(apiError(er).message) }
+    try { await api.patch(`/stock/${kind}/${r.id}`, { minimum: Number(f.get('minimum')), ...(kind === 'parts' ? { orderUnit: Number(f.get('orderUnit')) || 1 } : {}), location: String(f.get('location') ?? '').trim() || null }); setPanel(null); load() } catch (er) { setError(apiError(er).message) }
   }
 
   return (
@@ -111,8 +111,9 @@ function StockTab({ kind }: { kind: Kind }) {
         : panel.action === 'EDIT'
           ? (
             <form className="panel grid2" onSubmit={(e) => saveSettings(e, panel.row)}>
-              <h3>Mínimo y ubicación · {panel.row.material ?? panel.row.code}</h3>
+              <h3>Mínimo, unidad de pedido y ubicación · {panel.row.material ?? panel.row.code}</h3>
               <label>Stock mínimo (avisa cuando lo disponible llega a esa cantidad)<input name="minimum" type="number" min="0" step="1" defaultValue={panel.row.minimum} /></label>
+              {kind === 'parts' && <label>Unidad mínima de pedido (la marca solo vende de N en N; 1 = por unidades)<input name="orderUnit" type="number" min="1" step="1" defaultValue={panel.row.orderUnit ?? 1} /></label>}
               <label>Ubicación<input name="location" maxLength={60} defaultValue={panel.row.location ?? ''} placeholder="p. ej. Estante B-3" /></label>
               <div className="row"><button>Guardar</button><button type="button" className="link" onClick={() => setPanel(null)}>Cancelar</button></div>
             </form>

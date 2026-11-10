@@ -18,7 +18,7 @@ const moveSchema = z.object({
   reason: z.string().trim().max(300).nullable().optional(),
 }).refine((b) => b.type === 'AJUSTE' || b.quantity > 0, { message: 'La cantidad debe ser mayor que 0', path: ['quantity'] })
   .refine((b) => b.type !== 'AJUSTE' || !!b.reason, { message: 'Indique el motivo del ajuste de inventario', path: ['reason'] });
-const settingsSchema = z.object({ minimum: z.number().int().min(0).max(1_000_000).optional(), location: z.string().trim().max(60).nullable().optional() });
+const settingsSchema = z.object({ minimum: z.number().int().min(0).max(1_000_000).optional(), orderUnit: z.number().int().min(1).max(100_000).optional(), location: z.string().trim().max(60).nullable().optional() });
 const activeSchema = z.object({ active: z.boolean() });
 
 export const stockRouter = Router();

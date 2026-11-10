@@ -7,7 +7,7 @@ import { adjust, allocatePending, lockStock, shrinkReservations, type StockKind 
 const label = (k: StockKind) => (k === 'PARTS' ? 'SparePart' : 'Product');
 const searchFields = (k: StockKind) => (k === 'PARTS' ? ['material', 'nameEs', 'namePt', 'nameEn', 'ean', 'brandName'] : ['code', 'name', 'ean', 'brandName', 'category']);
 
-type Item = Record<string, unknown> & { id: number; stock: { onHand: number; reserved: number; minimum: number; location: string | null } | null };
+type Item = Record<string, unknown> & { id: number; stock: { onHand: number; reserved: number; minimum: number; orderUnit?: number; location: string | null } | null };
 const model = (k: StockKind) =>
   (k === 'PARTS' ? prisma.sparePart : prisma.product) as unknown as {
     findMany(a: object): Promise<Item[]>
@@ -23,7 +23,7 @@ const view = (r: Item) => {
   void _s;
   const out: Record<string, unknown> = { ...rest };
   for (const f of ['price', 'pricePrev', 'bandPrice', 'cost']) if (f in out) out[f] = out[f] == null ? null : new Prisma.Decimal(out[f] as Prisma.Decimal.Value).toFixed(2);
-  return { ...out, onHand, reserved, available: onHand - reserved, minimum, location: s?.location ?? null, low: minimum > 0 && onHand - reserved <= minimum };
+  return { ...out, onHand, reserved, available: onHand - reserved, minimum, orderUnit: s?.orderUnit ?? 1, location: s?.location ?? null, low: minimum > 0 && onHand - reserved <= minimum };
 };
 
 export async function list(kind: StockKind, q: { q?: string; brand?: string; active?: string; filter?: string; page?: number; pageSize?: number }) {
@@ -89,11 +89,12 @@ export async function move(kind: StockKind, userId: number, id: number, input: M
   return { ...view(await item(kind, id)), affectedRepairs: touched };
 }
 
-export async function updateSettings(kind: StockKind, userId: number, id: number, input: { minimum?: number; location?: string | null }) {
+export async function updateSettings(kind: StockKind, userId: number, id: number, input: { minimum?: number; orderUnit?: number; location?: string | null }) {
   await item(kind, id);
+  if (input.orderUnit !== undefined && kind !== 'PARTS') throw new HttpError(400, 'La unidad de pedido solo se define en los repuestos', 'ORDER_UNIT_PARTS_ONLY');
   await prisma.$transaction(async (tx) => {
     await lockStock(tx, kind, id);
-    const data = { ...(input.minimum !== undefined ? { minimum: input.minimum } : {}), ...(input.location !== undefined ? { location: input.location?.trim() || null } : {}) };
+    const data = { ...(input.minimum !== undefined ? { minimum: input.minimum } : {}), ...(input.orderUnit !== undefined ? { orderUnit: input.orderUnit } : {}), ...(input.location !== undefined ? { location: input.location?.trim() || null } : {}) };
     if (kind === 'PARTS') await tx.sparePartStock.update({ where: { sparePartId: id }, data });
     else await tx.productStock.update({ where: { productId: id }, data });
   });

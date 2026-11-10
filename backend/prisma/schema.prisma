@@ -681,6 +681,8 @@ model SparePartStock {
   onHand      Int       @default(0)
   reserved    Int       @default(0)
   minimum     Int       @default(0)
+  /// Unidad mínima de pedido: la marca solo vende en múltiplos de esta cantidad (cajas, packs). 1 = por unidades.
+  orderUnit   Int       @default(1)
   location    String?   @db.VarChar(60)
   updatedAt   DateTime  @updatedAt
 }
@@ -783,6 +785,8 @@ model BrandOrder {
   brandId        Int
   brand          Brand            @relation(fields: [brandId], references: [id])
   status         BrandOrderStatus @default(BORRADOR)
+  /// Pedido hecho a mano desde «Reposición»: el envío diario automático no lo toca y se envía solo cuando se decide.
+  manual         Boolean          @default(false)
   notes          String?          @db.VarChar(1000)
   /// Nº de pedido o de confirmación que nos da la marca.
   brandReference String?          @db.VarChar(80)

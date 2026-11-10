@@ -13,19 +13,19 @@ type Db = Prisma.TransactionClient;
 
 const orderInclude = {
   brand: true,
-  lines: { orderBy: { id: 'asc' }, include: { sparePart: true, repairParts: { include: { repair: { select: { id: true, number: true } } } } } },
+  lines: { orderBy: { id: 'asc' }, include: { sparePart: { include: { stock: true } }, repairParts: { include: { repair: { select: { id: true, number: true } } } } } },
 } as const satisfies Prisma.BrandOrderInclude;
 type OrderRow = Prisma.BrandOrderGetPayload<{ include: typeof orderInclude }>;
 
 const view = (o: OrderRow) => ({
-  id: o.id, number: o.number, status: o.status, notes: o.notes, brandReference: o.brandReference, sendError: o.sendError,
+  id: o.id, number: o.number, status: o.status, manual: o.manual, notes: o.notes, brandReference: o.brandReference, sendError: o.sendError,
   expectedAt: o.expectedAt ? o.expectedAt.toISOString().slice(0, 10) : null, sentAt: o.sentAt, sentTo: o.sentTo, createdAt: o.createdAt, updatedAt: o.updatedAt,
   brand: { id: o.brand.id, name: o.brand.name, orderEmail: o.brand.orderEmail },
   totalUnits: o.lines.reduce((a, l) => a + l.quantity, 0),
   receivedUnits: o.lines.reduce((a, l) => a + l.receivedQty, 0),
   lines: o.lines.map((l) => ({
     id: l.id, sparePartId: l.sparePartId, material: l.sparePart.material, ean: l.sparePart.ean, description: l.sparePart.nameEs,
-    quantity: l.quantity, receivedQty: l.receivedQty, notes: l.notes,
+    quantity: l.quantity, receivedQty: l.receivedQty, notes: l.notes, orderUnit: l.sparePart.stock?.orderUnit ?? 1,
     // Qué reparaciones esperan estas unidades (para saber a quién avisar y qué prioriza el pedido).
     repairs: l.repairParts.map((p) => ({ repairId: p.repair.id, number: p.repair.number, quantity: p.quantity, status: p.status })),
   })),
@@ -36,6 +36,10 @@ const load = async (id: number, db: Db | typeof prisma = prisma) => {
   if (!o) throw new HttpError(404, 'Pedido no encontrado');
   return o;
 };
+
+/** La marca vende en múltiplos de la unidad mínima de pedido: lo que falte se completa hasta la caja siguiente. */
+export const roundUp = (qty: number, unit: number) => (unit > 1 ? Math.ceil(qty / unit) * unit : qty);
+const unitError = (material: string, unit: number) => new HttpError(400, `${material}: la marca lo vende de ${unit} en ${unit} unidades`, 'ORDER_UNIT');
 
 async function nextOrderNumber(tx: Db) {
   const key = `PM-${new Date().getFullYear()}`;
@@ -87,7 +91,7 @@ export async function syncOrders(userId: number | null, onlyBrandId?: number) {
         sparePartId: { not: null }, status: 'SOLICITADO', stockReserved: false, brandOrderLineId: null, repair: { status: { notIn: ['ENTREGADO', 'CANCELADO'] } },
         ...(onlyBrandId ? { sparePart: { brandId: onlyBrandId } } : {}),
       },
-      include: { sparePart: true }, orderBy: { id: 'asc' },
+      include: { sparePart: { include: { stock: true } } }, orderBy: { id: 'asc' },
     });
     const byBrand = new Map<number, typeof rows>();
     for (const r of rows) {
@@ -101,7 +105,7 @@ export async function syncOrders(userId: number | null, onlyBrandId?: number) {
     }
     const ids: number[] = [];
     for (const [brandId, parts] of byBrand) {
-      const order = (await tx.brandOrder.findFirst({ where: { brandId, status: 'BORRADOR' }, orderBy: { id: 'desc' } }))
+      const order = (await tx.brandOrder.findFirst({ where: { brandId, status: 'BORRADOR', manual: false }, orderBy: { id: 'desc' } })) // los pedidos manuales no se mezclan con los automáticos
         ?? (await tx.brandOrder.create({ data: { brandId, number: await nextOrderNumber(tx), createdById: userId } }));
       const perPart = new Map<number, typeof rows>();
       for (const r of parts) perPart.set(r.sparePartId!, [...(perPart.get(r.sparePartId!) ?? []), r]);
@@ -111,6 +115,8 @@ export async function syncOrders(userId: number | null, onlyBrandId?: number) {
           where: { orderId_sparePartId: { orderId: order.id, sparePartId } },
           update: { quantity: { increment: qty } }, create: { orderId: order.id, sparePartId, quantity: qty },
         });
+        const unit = rs[0].sparePart!.stock?.orderUnit ?? 1;
+        if (line.quantity % unit) await tx.brandOrderLine.update({ where: { id: line.id }, data: { quantity: roundUp(line.quantity, unit) } });
         await tx.repairSparePart.updateMany({ where: { id: { in: rs.map((r) => r.id) } }, data: { brandOrderLineId: line.id } });
       }
       ids.push(order.id);
@@ -184,10 +190,11 @@ const needDraft = (o: { status: BrandOrderStatus }) => {
 
 export async function addLine(userId: number, id: number, a: { sparePartId: number; quantity: number }) {
   needDraft(await load(id));
-  const part = await prisma.sparePart.findUnique({ where: { id: a.sparePartId } });
+  const part = await prisma.sparePart.findUnique({ where: { id: a.sparePartId }, include: { stock: true } });
   const o = await prisma.brandOrder.findUniqueOrThrow({ where: { id } });
   if (!part) throw new HttpError(404, 'Repuesto no encontrado');
   if (part.brandId !== o.brandId) throw new HttpError(409, 'El repuesto es de otra marca', 'BRAND_MISMATCH');
+  if (a.quantity % (part.stock?.orderUnit ?? 1)) throw unitError(part.material, part.stock!.orderUnit);
   await prisma.brandOrderLine.upsert({ where: { orderId_sparePartId: { orderId: id, sparePartId: part.id } }, update: { quantity: { increment: a.quantity } }, create: { orderId: id, sparePartId: part.id, quantity: a.quantity } });
   await audit('BRAND_ORDER_UPDATED', 'BrandOrder', id, userId, { addLine: part.material, quantity: a.quantity });
   return view(await load(id));
@@ -195,8 +202,10 @@ export async function addLine(userId: number, id: number, a: { sparePartId: numb
 
 export async function setLine(userId: number, id: number, lineId: number, quantity: number) {
   needDraft(await load(id));
-  const r = await prisma.brandOrderLine.updateMany({ where: { id: lineId, orderId: id }, data: { quantity } });
-  if (r.count === 0) throw new HttpError(404, 'Línea no encontrada');
+  const cur = await prisma.brandOrderLine.findFirst({ where: { id: lineId, orderId: id }, include: { sparePart: { include: { stock: true } } } });
+  if (!cur) throw new HttpError(404, 'Línea no encontrada');
+  if (quantity % (cur.sparePart.stock?.orderUnit ?? 1)) throw unitError(cur.sparePart.material, cur.sparePart.stock!.orderUnit);
+  await prisma.brandOrderLine.update({ where: { id: lineId }, data: { quantity } });
   await audit('BRAND_ORDER_UPDATED', 'BrandOrder', id, userId, { lineId, quantity });
   return view(await load(id));
 }
@@ -292,11 +301,94 @@ export async function runDailyOrders(now = new Date(), onlyBrandId?: number) {
   const claim = await prisma.jobRun.updateMany({ where: { name: NAME, lastRunAt: { lt: startOfDay } }, data: { lastRunAt: now } });
   if (claim.count === 0) return null;
   const { orders } = await syncOrders(null, onlyBrandId);
-  const drafts = await prisma.brandOrder.findMany({ where: { status: 'BORRADOR', lines: { some: {} }, ...(onlyBrandId ? { brandId: onlyBrandId } : {}) } });
+  const drafts = await prisma.brandOrder.findMany({ where: { status: 'BORRADOR', manual: false, lines: { some: {} }, ...(onlyBrandId ? { brandId: onlyBrandId } : {}) } });
   const result = { drafted: orders.length, sent: 0, failed: 0 };
   for (const d of drafts) {
     try { await send(null, d.id); result.sent++; } catch (e) { result.failed++; console.error('Pedido a marca', d.number, e instanceof Error ? e.message : e); }
   }
   await audit('BRAND_ORDERS_DAILY', 'BrandOrder', undefined, null, result);
   return result;
+}
+
+export type ReorderCriterion = 'atOrBelow' | 'below';
+
+/**
+ * Repuestos que piden reposición: su stock disponible (existencias − reservas) está en el mínimo o por debajo de él (o solo por debajo, según
+ * se elija). Descuenta lo que ya está pedido y sin recibir (en borradores y en pedidos enviados) para no pedirlo dos veces, y propone la
+ * cantidad necesaria para quedar por encima del mínimo, redondeada a la unidad mínima de pedido. Solo mira repuestos con un mínimo definido.
+ */
+export async function reorder(q: { brandId?: number; criterion?: ReorderCriterion; q?: string; includeCovered?: boolean }) {
+  const term = q.q?.trim();
+  const parts = await prisma.sparePart.findMany({
+    where: {
+      active: true, stock: { is: { minimum: { gt: 0 } } }, ...(q.brandId ? { brandId: q.brandId } : {}),
+      ...(term ? { OR: ['material', 'nameEs', 'ean', 'brandName'].map((f) => ({ [f]: { contains: term, mode: 'insensitive' } })) } : {}),
+    },
+    include: { stock: true }, orderBy: [{ brandName: 'asc' }, { material: 'asc' }], take: 3000,
+  });
+  const low = parts.filter((p) => {
+    const s = p.stock!, available = s.onHand - s.reserved;
+    return q.criterion === 'below' ? available < s.minimum : available <= s.minimum;
+  });
+  const lines = await prisma.brandOrderLine.findMany({
+    where: { sparePartId: { in: low.map((p) => p.id) }, order: { status: { in: OPEN_STATUSES } } },
+    select: { sparePartId: true, quantity: true, receivedQty: true, order: { select: { number: true, status: true } } },
+  });
+  const onOrder = new Map<number, { units: number; orders: string[] }>();
+  for (const l of lines) {
+    const left = Math.max(l.quantity - l.receivedQty, 0);
+    if (!left) continue;
+    const cur = onOrder.get(l.sparePartId) ?? { units: 0, orders: [] };
+    onOrder.set(l.sparePartId, { units: cur.units + left, orders: [...cur.orders, `${l.order.number}${l.order.status === 'BORRADOR' ? ' (borrador)' : ''}`] });
+  }
+  const byBrand = new Map<string, { brandId: number | null; brand: string; items: object[] }>();
+  for (const p of low) {
+    const s = p.stock!, available = s.onHand - s.reserved, oo = onOrder.get(p.id) ?? { units: 0, orders: [] };
+    const needed = Math.max(s.minimum - (available + oo.units) + 1, 0);
+    const suggested = needed ? roundUp(needed, s.orderUnit) : 0;
+    if (!suggested && !q.includeCovered) continue;
+    const g = byBrand.get(p.brandName) ?? { brandId: p.brandId, brand: p.brandName, items: [] };
+    g.items.push({ sparePartId: p.id, material: p.material, ean: p.ean, description: p.nameEs, onHand: s.onHand, reserved: s.reserved, available, minimum: s.minimum, onOrder: oo.units, orders: oo.orders, orderUnit: s.orderUnit, suggested, covered: !suggested });
+    byBrand.set(p.brandName, g);
+  }
+  return [...byBrand.values()].map((g) => ({ ...g, units: (g.items as { suggested: number }[]).reduce((a, i) => a + i.suggested, 0) }));
+}
+
+const OPEN_STATUSES: BrandOrderStatus[] = ['BORRADOR', 'ENVIADO', 'CONFIRMADO', 'RECIBIDO_PARCIAL'];
+
+/**
+ * Pedido a mano: las líneas elegidas en «Reposición» van a un borrador manual de la marca (se reutiliza el que esté abierto). No se envía
+ * solo —ni lo recoge el envío diario—: se revisa y se envía cuando se decide. Cada cantidad debe ser múltiplo de la unidad mínima de pedido.
+ */
+export async function createManual(userId: number, input: { brandId?: number; brandName?: string; lines: { sparePartId: number; quantity: number }[]; notes?: string }) {
+  const ids = input.lines.map((l) => l.sparePartId);
+  if (new Set(ids).size !== ids.length) throw new HttpError(400, 'Hay un repuesto repetido en el pedido', 'DUPLICATE_LINE');
+  const orderId = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(7001)`; // el mismo cerrojo que el consolidado: no se pisan
+    const parts = await tx.sparePart.findMany({ where: { id: { in: ids } }, include: { stock: true } });
+    if (parts.length !== ids.length) throw new HttpError(404, 'Algún repuesto no existe');
+    const name = input.brandName?.trim();
+    let brand = input.brandId ? await tx.brand.findUnique({ where: { id: input.brandId } }) : name ? await tx.brand.upsert({ where: { nameKey: keyOf(name) }, update: {}, create: { name, nameKey: keyOf(name) } }) : null;
+    if (!brand) throw new HttpError(404, 'Marca no encontrada');
+    for (const p of parts) {
+      const ownBrand = p.brandId ? p.brandId === brand.id : keyOf(p.brandName) === brand.nameKey;
+      if (!ownBrand) throw new HttpError(409, `${p.material}: el repuesto es de otra marca`, 'BRAND_MISMATCH');
+      if (!p.active) throw new HttpError(409, `${p.material}: el repuesto está inactivo`, 'ITEM_INACTIVE');
+      if (!p.brandId) await tx.sparePart.update({ where: { id: p.id }, data: { brandId: brand.id } });
+    }
+    const byId = new Map(parts.map((p) => [p.id, p]));
+    for (const l of input.lines) {
+      const unit = byId.get(l.sparePartId)!.stock?.orderUnit ?? 1;
+      if (l.quantity % unit) throw unitError(byId.get(l.sparePartId)!.material, unit);
+    }
+    const order = (await tx.brandOrder.findFirst({ where: { brandId: brand.id, status: 'BORRADOR', manual: true }, orderBy: { id: 'desc' } }))
+      ?? (await tx.brandOrder.create({ data: { brandId: brand.id, number: await nextOrderNumber(tx), manual: true, createdById: userId } }));
+    for (const l of input.lines) {
+      await tx.brandOrderLine.upsert({ where: { orderId_sparePartId: { orderId: order.id, sparePartId: l.sparePartId } }, update: { quantity: { increment: l.quantity } }, create: { orderId: order.id, sparePartId: l.sparePartId, quantity: l.quantity } });
+    }
+    if (input.notes?.trim()) await tx.brandOrder.update({ where: { id: order.id }, data: { notes: input.notes.trim() } });
+    return order.id;
+  });
+  await audit('BRAND_ORDER_MANUAL', 'BrandOrder', orderId, userId, { lines: input.lines.length, units: input.lines.reduce((a, l) => a + l.quantity, 0) });
+  return view(await load(orderId));
 }

@@ -212,6 +212,35 @@ describe('Pedidos a marcas', () => {
     await prisma.jobRun.deleteMany({ where: { name: 'brand-orders-daily' } });
   });
 
+  it('el pedido manual no se mezcla con el automático ni lo envía el trabajo diario; la unidad de pedido redondea lo consolidado', async () => {
+    const set = async (k: string, v: string) => { await prisma.settings.upsert({ where: { key: k }, update: { value: v }, create: { key: k, value: v } }); invalidateSettings(); };
+    const m = await api('/api/brand-orders/manual', { method: 'POST', auth: rec.token, body: { brandId, lines: [{ sparePartId: partX, quantity: 2 }] } });
+    expect(m.status).toBe(201);
+    expect(m.json.manual).toBe(true);
+
+    // Una reparación nueva que necesita el repuesto Y, con cajas de 5: se consolida en OTRO borrador (automático) y se redondea a la caja.
+    await prisma.sparePartStock.upsert({ where: { sparePartId: partY }, update: { orderUnit: 5 }, create: { sparePartId: partY, orderUnit: 5 } });
+    const r6 = await approved([{ type: 'PART', sparePartId: partY, quantity: 1 }]);
+    expect(r6).toBeGreaterThan(0);
+    expect((await sync()).status).toBe(200);
+    const drafts = (await myOrders()).filter((o) => o.status === 'BORRADOR');
+    const auto = drafts.find((o) => o.id !== m.json.id)!;
+    expect(drafts).toHaveLength(2);
+    expect(auto.lines.find((l) => l.sparePartId === partY)?.quantity).toBe(5);
+    expect((await prisma.brandOrderLine.findMany({ where: { orderId: m.json.id } })).map((l) => l.sparePartId)).toEqual([partX]); // el manual sigue intacto
+
+    await prisma.jobRun.deleteMany({ where: { name: 'brand-orders-daily' } });
+    await set('orders.autoSend', '1');
+    await set('orders.sendHour', '0');
+    const before = sent.filter((x) => x.type === 'BRAND_ORDER').length;
+    await runDailyOrders(new Date(2031, 0, 1, 23, 30), brandId);
+    expect(await prisma.brandOrder.findUniqueOrThrow({ where: { id: m.json.id } })).toMatchObject({ status: 'BORRADOR', sentAt: null }); // el manual espera la decisión de enviarlo
+    expect(await prisma.brandOrder.findUniqueOrThrow({ where: { id: auto.id } })).toMatchObject({ status: 'ENVIADO' }); // el automático sí sale
+    expect(sent.filter((x) => x.type === 'BRAND_ORDER').length).toBe(before + 1);
+    await prisma.jobRun.deleteMany({ where: { name: 'brand-orders-daily' } });
+    await prisma.sparePartStock.update({ where: { sparePartId: partY }, data: { orderUnit: 1 } });
+  });
+
   it('permisos: el técnico no gestiona pedidos', async () => {
     expect((await api('/api/brand-orders', { auth: tec.token })).status).toBe(403);
     expect((await api('/api/brand-orders/sync', { method: 'POST', auth: tec.token })).status).toBe(403);

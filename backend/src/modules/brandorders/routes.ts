@@ -15,6 +15,11 @@ const updateSchema = z.object({
 });
 const addLineSchema = z.object({ sparePartId: z.number().int().positive(), quantity: qty });
 const lineSchema = z.object({ quantity: qty });
+const manualSchema = z.object({
+  brandId: z.number().int().positive().optional(), brandName: z.string().trim().min(1).max(80).optional(),
+  lines: z.array(z.object({ sparePartId: z.number().int().positive(), quantity: qty })).min(1, 'Elija al menos un repuesto').max(500),
+  notes: z.string().trim().max(1000).optional(),
+}).refine((v) => v.brandId || v.brandName, { message: 'Indique la marca', path: ['brandId'] });
 const receiveSchema = z.object({ lines: z.array(z.object({ lineId: z.number().int().positive(), quantity: z.number().int().min(0).max(100_000) })).min(1).max(200) });
 // Varios correos separados por coma o punto y coma.
 const email = z.string().trim().email();
@@ -36,6 +41,13 @@ brandOrdersRouter.get('/', requirePermission('brandorder:read'), async (req, res
 });
 brandOrdersRouter.get('/pending', requirePermission('brandorder:read'), async (_req, res) => {
   res.json(await s.pending());
+});
+brandOrdersRouter.get('/reorder', requirePermission('brandorder:read'), async (req, res) => {
+  const { brandId, criterion, q, includeCovered } = req.query as Record<string, string | undefined>;
+  res.json(await s.reorder({ brandId: brandId ? Number(brandId) : undefined, criterion: criterion === 'below' ? 'below' : 'atOrBelow', q, includeCovered: includeCovered === 'true' }));
+});
+brandOrdersRouter.post('/manual', requirePermission('brandorder:write'), validate(manualSchema), async (req, res) => {
+  res.status(201).json(await s.createManual(req.user!.id, req.body));
 });
 brandOrdersRouter.get('/brands', requirePermission('brandorder:read'), async (_req, res) => {
   res.json(await s.brands());

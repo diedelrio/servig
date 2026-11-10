@@ -6,7 +6,7 @@ import { HttpError } from '../../lib/http.js';
 import { keyOf } from '../catalogs/service.js';
 import { LAYOUTS, type Kind } from './layouts.js';
 
-type Item = Record<string, unknown> & { id: number; stock?: { onHand: number; reserved: number; minimum: number; location: string | null } | null };
+type Item = Record<string, unknown> & { id: number; stock?: { onHand: number; reserved: number; minimum: number; orderUnit?: number; location: string | null } | null };
 
 const model = (kind: Kind) =>
   (kind === 'PARTS' ? prisma.sparePart : prisma.product) as unknown as {
@@ -25,7 +25,7 @@ function present(kind: Kind, r: Item) {
   const out: Record<string, unknown> = { ...r };
   for (const f of money) if (f in out) out[f] = out[f] == null ? null : new Prisma.Decimal(out[f] as Prisma.Decimal.Value).toFixed(2);
   const s = r.stock;
-  out.stock = { onHand: s?.onHand ?? 0, reserved: s?.reserved ?? 0, available: (s?.onHand ?? 0) - (s?.reserved ?? 0), minimum: s?.minimum ?? 0, location: s?.location ?? null };
+  out.stock = { onHand: s?.onHand ?? 0, reserved: s?.reserved ?? 0, available: (s?.onHand ?? 0) - (s?.reserved ?? 0), minimum: s?.minimum ?? 0, orderUnit: s?.orderUnit ?? 1, location: s?.location ?? null };
   void kind;
   return out;
 }

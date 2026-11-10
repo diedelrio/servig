@@ -7,9 +7,9 @@ import { CatalogPicker } from './CatalogPicker'
 import { itemCode, itemName } from './catalogUtils'
 import { Loading } from './Spinner'
 
-type Line = { id: number; sparePartId: number; material: string; ean: string | null; description: string; quantity: number; receivedQty: number; repairs: { repairId: number; number: string; quantity: number; status: string }[] }
+type Line = { orderUnit?: number; id: number; sparePartId: number; material: string; ean: string | null; description: string; quantity: number; receivedQty: number; repairs: { repairId: number; number: string; quantity: number; status: string }[] }
 type Order = {
-  id: number; number: string; status: string; notes: string | null; brandReference: string | null; sendError: string | null; expectedAt: string | null
+  manual?: boolean; id: number; number: string; status: string; notes: string | null; brandReference: string | null; sendError: string | null; expectedAt: string | null
   sentAt: string | null; sentTo: string | null; createdAt: string; brand: { id: number; name: string; orderEmail: string | null }
   totalUnits: number; receivedUnits: number; lines: Line[]
 }
@@ -63,6 +63,7 @@ function OrderDetail({ id, onChange, onClose }: { id: number; onChange: () => vo
       <p><small className="muted">
         {o.brand.orderEmail ? <>Se envía a {o.brand.orderEmail}</> : <b className="error">La marca no tiene correo de pedidos (configúrelo en la pestaña Marcas).</b>}
         {o.sentAt && <> · enviado el {fmtDateTime(o.sentAt)}</>}
+        {o.manual && draft && <> · pedido manual: no se envía solo, envíelo cuando lo decida</>}
       </small></p>
       {o.sendError && <p className="error">{o.sendError}</p>}
       {error && <p className="error">{error}</p>}
@@ -74,7 +75,7 @@ function OrderDetail({ id, onChange, onClose }: { id: number; onChange: () => vo
           {o.lines.map((l) => (
             <tr key={l.id}>
               <td>{l.material}</td><td>{l.description}</td><td>{l.ean ?? '—'}</td>
-              <td>{draft && write ? <input className="num" type="number" min="1" step="1" defaultValue={l.quantity} aria-label={`Cantidad ${l.material}`} onBlur={(e) => Number(e.target.value) !== l.quantity && Number(e.target.value) >= 1 && run(() => api.patch(`/brand-orders/${o.id}/lines/${l.id}`, { quantity: Number(e.target.value) }))} /> : l.quantity}</td>
+              <td>{draft && write ? <input className="num" type="number" min={l.orderUnit ?? 1} step={l.orderUnit ?? 1} defaultValue={l.quantity} aria-label={`Cantidad ${l.material}`} onBlur={(e) => Number(e.target.value) !== l.quantity && Number(e.target.value) >= 1 && run(() => api.patch(`/brand-orders/${o.id}/lines/${l.id}`, { quantity: Number(e.target.value) }))} /> : l.quantity}</td>
               <td>{canReceive && write && recv
                 ? <input className="num" type="number" min="0" max={l.quantity - l.receivedQty} step="1" value={recv[l.id] ?? ''} aria-label={`Recibidas ${l.material}`} onChange={(e) => setRecv({ ...recv, [l.id]: e.target.value })} />
                 : l.receivedQty}</td>
@@ -88,7 +89,7 @@ function OrderDetail({ id, onChange, onClose }: { id: number; onChange: () => vo
       <p><small className="muted">{o.receivedUnits} de {o.totalUnits} unidades recibidas</small></p>
 
       {draft && write && (adding
-        ? <CatalogPicker kind="parts" onClose={() => setAdding(false)} onPick={(i) => { setAdding(false); run(() => api.post(`/brand-orders/${o.id}/lines`, { sparePartId: i.id, quantity: 1 }), `${itemCode(i)} · ${itemName(i)} agregado.`) }} />
+        ? <CatalogPicker kind="parts" onClose={() => setAdding(false)} onPick={(i) => { setAdding(false); run(() => api.post(`/brand-orders/${o.id}/lines`, { sparePartId: i.id, quantity: i.stock.orderUnit ?? 1 }), `${itemCode(i)} · ${itemName(i)} agregado.`) }} />
         : <button className="link" onClick={() => setAdding(true)}>+ Agregar repuesto al pedido</button>)}
 
       {!closed && write && (
@@ -137,7 +138,7 @@ function OrdersTab({ refresh, onChange }: { refresh: number; onChange: () => voi
         <tbody>
           {rows?.map((o) => (
             <tr key={o.id}>
-              <td>{o.number}</td><td>{o.brand.name}</td><td><span className={`badge ${BADGE[o.status] ?? ''}`}>{STATUS[o.status]}</span>{o.sendError && <div><small className="error">{o.sendError}</small></div>}</td>
+              <td>{o.number}{o.manual && <> <span className="badge">Manual</span></>}</td><td>{o.brand.name}</td><td><span className={`badge ${BADGE[o.status] ?? ''}`}>{STATUS[o.status]}</span>{o.sendError && <div><small className="error">{o.sendError}</small></div>}</td>
               <td>{o.receivedUnits}/{o.totalUnits}</td><td>{o.sentAt ? fmtDateTime(o.sentAt) : '—'}</td><td>{o.brandReference ?? '—'}</td><td>{o.expectedAt ?? '—'}</td>
               <td className="actions"><button className="link" onClick={() => setSel(o.id)}>Abrir</button></td>
             </tr>
@@ -145,6 +146,100 @@ function OrdersTab({ refresh, onChange }: { refresh: number; onChange: () => voi
           {rows && !rows.length && <tr><td colSpan={8}>No hay pedidos {status === 'open' ? 'en curso' : 'con ese estado'}.</td></tr>}
         </tbody>
       </table></div>
+    </>
+  )
+}
+
+type ReorderItem = {
+  sparePartId: number; material: string; ean: string | null; description: string; onHand: number; reserved: number; available: number; minimum: number
+  onOrder: number; orders: string[]; orderUnit: number; suggested: number; covered: boolean
+}
+type ReorderGroup = { brandId: number | null; brand: string; units: number; items: ReorderItem[] }
+
+/** Reposición a mano: lo que está en el mínimo o por debajo, con la cantidad que falta (en múltiplos de la unidad de pedido), para armar el pedido. */
+function ReorderTab({ onChange, goToOrders }: { onChange: () => void; goToOrders: () => void }) {
+  const { can } = useAuth()
+  const [criterion, setCriterion] = useState<'atOrBelow' | 'below'>('atOrBelow')
+  const [covered, setCovered] = useState(false)
+  const [q, setQ] = useState('')
+  const [groups, setGroups] = useState<ReorderGroup[] | null>(null)
+  const [qty, setQty] = useState<Record<number, number>>({})
+  const [picked, setPicked] = useState<Set<number>>(new Set())
+  const [error, setError] = useState('')
+  const [info, setInfo] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const load = useCallback(() => {
+    api.get<ReorderGroup[]>('/brand-orders/reorder', { params: { criterion, ...(q ? { q } : {}), ...(covered ? { includeCovered: true } : {}) } }).then((r) => {
+      setGroups(r.data)
+      // Parten elegidos y con la cantidad sugerida los que realmente hay que pedir; el usuario ajusta o descarta.
+      const items = r.data.flatMap((g) => g.items)
+      setQty(Object.fromEntries(items.map((i) => [i.sparePartId, i.suggested || i.orderUnit])))
+      setPicked(new Set(items.filter((i) => i.suggested > 0).map((i) => i.sparePartId)))
+    }).catch((e) => setError(apiError(e).message))
+  }, [criterion, covered, q])
+  useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t) }, [load])
+
+  const toggle = (id: number) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
+  const setGroup = (g: ReorderGroup, on: boolean) => setPicked((s) => { const n = new Set(s); g.items.forEach((i) => (on ? n.add(i.sparePartId) : n.delete(i.sparePartId))); return n })
+  const create = async (g: ReorderGroup) => {
+    const lines = g.items.filter((i) => picked.has(i.sparePartId)).map((i) => ({ sparePartId: i.sparePartId, quantity: qty[i.sparePartId] }))
+    setError(''); setInfo(''); setBusy(true)
+    try {
+      const r = await api.post<{ number: string; totalUnits: number; brand: { name: string } }>('/brand-orders/manual', { ...(g.brandId ? { brandId: g.brandId } : { brandName: g.brand }), lines })
+      setInfo(`Pedido ${r.data.number} a ${r.data.brand.name} en borrador (${r.data.totalUnits} unidades). Revíselo y envíelo desde «Pedidos».`)
+      load(); onChange()
+    } catch (e) { setError(apiError(e).message) } finally { setBusy(false) }
+  }
+  const bad = (i: ReorderItem) => !Number.isInteger(qty[i.sparePartId]) || qty[i.sparePartId] < i.orderUnit || qty[i.sparePartId] % i.orderUnit !== 0
+
+  return (
+    <>
+      <p>Repuestos cuyo stock disponible (existencias menos reservas) está en el mínimo o por debajo. Se descuenta lo que ya está pedido y se propone la cantidad para
+        quedar por encima del mínimo, en múltiplos de la unidad mínima de pedido de cada repuesto. El pedido queda en borrador: no se envía solo.</p>
+      <div className="row filters">
+        <input placeholder="Buscar material, nombre, EAN o marca" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar" />
+        <select value={criterion} onChange={(e) => setCriterion(e.target.value as typeof criterion)} aria-label="Criterio">
+          <option value="atOrBelow">En el mínimo o por debajo</option><option value="below">Solo por debajo del mínimo</option>
+        </select>
+        <label className="check"><input type="checkbox" checked={covered} onChange={(e) => setCovered(e.target.checked)} /> Mostrar los que ya están cubiertos por pedidos</label>
+      </div>
+      {error && <p className="error">{error}</p>}
+      {info && <p className="ok">{info} <button className="link" onClick={goToOrders}>Ver pedidos</button></p>}
+      {!groups ? <Loading /> : groups.map((g) => {
+        const chosen = g.items.filter((i) => picked.has(i.sparePartId))
+        const invalid = chosen.some(bad)
+        return (
+          <div key={g.brand} className="panel">
+            <div className="row between">
+              <h3>{g.brand} <small className="muted">· {g.items.length} repuestos</small></h3>
+              {can('brandorder:write') && <button disabled={busy || !chosen.length || invalid} onClick={() => create(g)}>Crear pedido ({chosen.reduce((a, i) => a + (qty[i.sparePartId] || 0), 0)} uds.)</button>}
+            </div>
+            <div className="scroll"><table>
+              <thead><tr>
+                <th><input type="checkbox" aria-label={`Elegir todos de ${g.brand}`} checked={g.items.length > 0 && g.items.every((i) => picked.has(i.sparePartId))} onChange={(e) => setGroup(g, e.target.checked)} /></th>
+                <th>Material</th><th>Descripción</th><th>Disponible</th><th>Mínimo</th><th>Ya pedido</th><th>Unidad de pedido</th><th>Pedir</th>
+              </tr></thead>
+              <tbody>
+                {g.items.map((i) => (
+                  <tr key={i.sparePartId} className={i.covered ? 'muted-row' : ''}>
+                    <td><input type="checkbox" checked={picked.has(i.sparePartId)} onChange={() => toggle(i.sparePartId)} aria-label={`Elegir ${i.material}`} /></td>
+                    <td>{i.material}</td><td>{i.description}</td>
+                    <td><span className={`badge ${i.available <= 0 ? 'disabled' : ''}`}>{i.available}</span>{i.reserved > 0 && <small className="muted"> ({i.onHand} − {i.reserved} reservadas)</small>}</td>
+                    <td>{i.minimum}</td>
+                    <td>{i.onOrder ? <span title={i.orders.join(', ')}>{i.onOrder}</span> : '—'}</td>
+                    <td>{i.orderUnit > 1 ? `de ${i.orderUnit} en ${i.orderUnit}` : 'por unidades'}</td>
+                    <td><input className="num" type="number" min={i.orderUnit} step={i.orderUnit} value={qty[i.sparePartId] ?? ''} aria-label={`Cantidad ${i.material}`} aria-invalid={picked.has(i.sparePartId) && bad(i)}
+                      onChange={(e) => setQty({ ...qty, [i.sparePartId]: Number(e.target.value) })} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table></div>
+            {invalid && <p className="error">Alguna cantidad no es múltiplo de la unidad de pedido de la marca.</p>}
+          </div>
+        )
+      })}
+      {groups && !groups.length && <p className="callout">No hay repuestos en el mínimo o por debajo{covered ? '' : ' que falten por pedir'}. Los mínimos se definen en Stock.</p>}
     </>
   )
 }
@@ -218,7 +313,7 @@ function BrandsTab() {
 export function BrandOrdersPage() {
   const [params, setParams] = useSearchParams()
   const [refresh, setRefresh] = useState(0)
-  const tabs = [['pedidos', 'Pedidos'], ['pendientes', 'Pendientes de pedir'], ['marcas', 'Marcas']] as const
+  const tabs = [['pedidos', 'Pedidos'], ['reposicion', 'Reposición'], ['pendientes', 'Pendientes de pedir'], ['marcas', 'Marcas']] as const
   const tab = tabs.find(([k]) => k === params.get('tab'))?.[0] ?? 'pedidos'
   return (
     <section>
@@ -230,6 +325,7 @@ export function BrandOrdersPage() {
       </nav>
       <div role="tabpanel" className="tabpanel">
         {tab === 'pedidos' && <OrdersTab refresh={refresh} onChange={() => setRefresh((n) => n + 1)} />}
+        {tab === 'reposicion' && <ReorderTab onChange={() => setRefresh((n) => n + 1)} goToOrders={() => setParams({}, { replace: true })} />}
         {tab === 'pendientes' && <PendingTab onChange={() => setRefresh((n) => n + 1)} />}
         {tab === 'marcas' && <BrandsTab />}
       </div>
