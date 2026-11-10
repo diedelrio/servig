@@ -340,7 +340,8 @@ describe('cobros', () => {
   it('un cobro erróneo se anula con motivo, no se borra, y vuelve a quedar pendiente', async () => {
     const inv = await issued();
     const p = (await pay(inv.id, { amount: Number(inv.total), method: 'EFECTIVO' })).json;
-    const v = (m: string) => api(`/api/invoices/payments/${p.id}/void`, { method: 'POST', auth: rec, body: { reason: m } });
+    const v = (m: string) => api(`/api/invoices/payments/${p.id}/void`, { method: 'POST', auth: adm, body: { reason: m } });
+    expect((await api(`/api/invoices/payments/${p.id}/void`, { method: 'POST', auth: rec, body: { reason: 'Recepción no puede anular' } })).status).toBe(403);
     expect((await v('x')).status).toBe(400);
     expect((await v('Importe mal tecleado')).status).toBe(204);
     expect((await v('Otra vez más')).status === 409).toBe(true);

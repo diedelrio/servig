@@ -19,7 +19,8 @@ const SEPA = ['sepa:read', 'sepa:write'];
 const PURCHASES = ['purchase:read', 'purchase:write'];
 // Exportación para la gestoría (RN-59), solo ADMIN.
 const ACCOUNTING = ['accounting:read'];
-const INVOICE_ALL = [...INVOICE_DRAFT, 'invoice:issue', ...PAYMENTS];
+// Anular un cobro ya registrado mueve dinero: solo el ADMIN (RN-55).
+const INVOICE_ALL = [...INVOICE_DRAFT, 'invoice:issue', ...PAYMENTS, 'payment:void'];
 const GRANTS: Record<string, string[]> = {
   ADMIN: ['user:read', 'user:create', 'user:update', ...CUSTOMER_TOOL, 'repair:read', 'repair:create', 'repair:attach', 'repair:transition', 'diagnosis:create', 'quote:read', 'quote:write', 'part:read', 'part:write', 'audit:read', 'emaillog:read', 'emaillog:retry', 'dashboard:read', 'settings:read', 'settings:update', 'repair:accounting', 'customer:export', ...PRICELIST_ADMIN, ...STOCK_WRITE, ...ORDERS, ...INVOICE_ALL, ...BANK, ...SEPA, ...PURCHASES, ...ACCOUNTING],
   RECEPCION: [...CUSTOMER_TOOL, 'repair:read', 'repair:create', 'repair:attach', 'repair:transition', 'quote:read', 'part:read', 'dashboard:read', 'repair:accounting', 'pricelist:read', ...STOCK_WRITE, ...ORDERS, ...INVOICE_DRAFT, ...PAYMENTS],

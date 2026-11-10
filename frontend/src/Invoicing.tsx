@@ -244,7 +244,7 @@ function PaymentsPanel({ inv, reload }: { inv: Invoice; reload: () => void }) {
           <tbody>{inv.payments.map((x) => (
             <tr key={x.id} className={x.voidedAt ? 'struck' : ''}>
               <td>{day(x.paidAt)}</td><td>{PAYMENT[x.method]}</td><td>{eur(x.amount)}</td><td>{x.reference ?? '—'}</td><td>{x.createdBy.firstName} {x.createdBy.lastName}</td>
-              <td className="actions">{x.voidedAt ? <small>Anulado: {x.voidReason}</small> : can('payment:write') && <button className="link" onClick={() => voidIt(x)}>Anular</button>}</td>
+              <td className="actions">{x.voidedAt ? <small>Anulado: {x.voidReason}</small> : can('payment:void') && <button className="link" onClick={() => voidIt(x)}>Anular</button>}</td>
             </tr>
           ))}</tbody>
         </table></div>

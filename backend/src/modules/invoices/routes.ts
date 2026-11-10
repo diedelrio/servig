@@ -16,7 +16,7 @@ invoicesRouter.get('/', requirePermission('invoice:read'), async (req, res) => {
   res.json(await s.list({ status: str(req.query.status), type: str(req.query.type), customerId: num(req.query.customerId), repairId: num(req.query.repairId), q: str(req.query.q), from: str(req.query.from), to: str(req.query.to), payment: str(req.query.payment) }));
 });
 invoicesRouter.get('/payments', requirePermission('payment:read'), async (req, res) => { res.json(await report({ from: str(req.query.from), to: str(req.query.to), method: str(req.query.method) })); });
-invoicesRouter.post('/payments/:paymentId/void', requirePermission('payment:write'), validate(voidSchema), async (req, res) => { await voidPayment(req.user!.id, id(req.params.paymentId), req.body.reason); res.status(204).end(); });
+invoicesRouter.post('/payments/:paymentId/void', requirePermission('payment:void'), validate(voidSchema), async (req, res) => { await voidPayment(req.user!.id, id(req.params.paymentId), req.body.reason); res.status(204).end(); });
 invoicesRouter.post('/:id/payments', requirePermission('payment:write'), validate(paymentSchema), async (req, res) => { res.status(201).json(await register(req.user!.id, id(req.params.id), req.body)); });
 invoicesRouter.get('/issuer', requirePermission('invoice:read'), async (_req, res) => { res.json(await s.issuerData()); });
 invoicesRouter.get('/verify', requirePermission('invoice:issue'), async (_req, res) => { res.json(await s.verifyChain()); });
