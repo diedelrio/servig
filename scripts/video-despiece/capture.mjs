@@ -1,0 +1,32 @@
+import { chromium } from 'playwright-core';
+import fs from 'node:fs';
+const out = new URL('./shots/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+fs.mkdirSync(out, { recursive: true });
+const b = await chromium.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true });
+const page = await (await b.newContext({ viewport: { width: 1180, height: 700 }, deviceScaleFactor: 1 })).newPage();
+const meta = {};
+await page.goto('http://localhost:5173/despiece');
+await page.waitForSelector('.dg-search input');
+const box = async (sel) => (await page.locator(sel).first().boundingBox());
+meta.input = await box('.dg-search input');
+meta.button = await box('.dg-search button');
+await page.screenshot({ path: out + '00-empty.png' });
+const MODEL = 'BDCDD12';
+for (let i = 1; i <= MODEL.length; i++) {
+  await page.fill('.dg-search input', MODEL.slice(0, i));
+  await page.screenshot({ path: out + `01-type-${i}.png` });
+}
+await page.click('.dg-search button');
+await page.waitForSelector('.dg-variant', { timeout: 60000 });
+await page.waitForTimeout(800);
+meta.variant = await box('.dg-variant');
+meta.variantSelect = await box('.dg-variant select');
+meta.seeParts = await box('.dg-variant button:has-text("Ver piezas")');
+await page.screenshot({ path: out + '02-variants.png' });
+console.log('variant html:', (await page.locator('.dg-variant').innerHTML()).slice(0, 900));
+const opts = await page.locator('.dg-variant select option').allTextContents().catch(() => []);
+console.log('opciones:', opts);
+meta.options = opts;
+await b.close();
+fs.writeFileSync(out + 'meta.json', JSON.stringify(meta, null, 2));
+console.log(JSON.stringify(meta));

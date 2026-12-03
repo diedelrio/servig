@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Despiece en la web</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; transition: none !important; animation: none !important; }
+  html, body { width: 1280px; height: 720px; overflow: hidden; background: #eef1f6; font-family: "Inter", "Segoe UI", system-ui, sans-serif; }
+  #stage { position: relative; width: 1280px; height: 720px; overflow: hidden; background: radial-gradient(1100px 700px at 50% 38%, #ffffff 0%, #eef1f6 70%); }
+  .abs { position: absolute; left: 0; top: 0; }
+  #progress { position: absolute; left: 0; top: 0; height: 5px; background: #1f4e8c; width: 0; z-index: 50; }
+  #title { position: absolute; left: 0; width: 1280px; top: 22px; text-align: center; font-size: 46px; font-weight: 800; color: #14233b; letter-spacing: -0.02em; z-index: 30; }
+  #title span { display: inline-block; padding: 4px 26px; background: rgba(255,255,255,.88); border-radius: 18px; box-shadow: 0 4px 16px rgba(20,35,70,.12); }
+  #sub { position: absolute; left: 90px; width: 1100px; bottom: 22px; text-align: center; font-size: 29px; line-height: 1.3; color: #fff; z-index: 60; }
+  #sub span { display: inline-block; background: rgba(15, 25, 45, .82); padding: 8px 22px; border-radius: 14px; }
+  svg { overflow: visible; }
+  #art { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; z-index: 5; }
+  #browser { position: absolute; left: 201px; top: 84px; width: 877px; height: 556px; border-radius: 14px; background: #fff; box-shadow: 0 18px 60px rgba(20, 35, 70, .28), 0 2px 8px rgba(20, 35, 70, .18); overflow: hidden; z-index: 10; transform-origin: 50% 50%; }
+  #bar { position: absolute; left: 0; top: 0; width: 877px; height: 36px; background: #e6e9ef; display: flex; align-items: center; gap: 7px; padding-left: 14px; }
+  #bar i { width: 11px; height: 11px; border-radius: 50%; display: block; }
+  #url { position: absolute; left: 84px; top: 6px; width: 560px; height: 24px; border-radius: 12px; background: #fff; font-size: 14px; line-height: 24px; padding-left: 14px; color: #2b3445; }
+  #url b { font-weight: 500; color: #7a8394; }
+  #content { position: absolute; left: 0; top: 36px; width: 877px; height: 520px; overflow: hidden; background: #f4f5f8; }
+  #layer { position: absolute; left: 0; top: 0; width: 1180px; height: 1376px; transform-origin: 0 0; }
+  #layer img { position: absolute; left: 0; top: 0; width: 1180px; display: block; }
+  #layer > :not(img) { z-index: 30; }
+  .hl { position: absolute; border: 5px solid #ff8a00; border-radius: 14px; box-shadow: 0 0 0 6px rgba(255, 138, 0, .25); }
+  #dd { position: absolute; left: 32px; top: 514px; width: 1116px; background: #fff; border: 1px solid #c9cfda; border-radius: 12px; box-shadow: 0 12px 30px rgba(0,0,0,.2); font-size: 15px; color: #1b2434; overflow: hidden; }
+  #dd div { height: 34px; line-height: 34px; padding-left: 18px; border-bottom: 1px solid #edf0f5; }
+  #dd mark { background: #ffd54a; color: #1b2434; padding: 2px 4px; border-radius: 4px; }
+  .co { position: absolute; background: #14233b; color: #fff; font-size: 17px; font-weight: 700; padding: 5px 12px; border-radius: 8px; white-space: nowrap; }
+  #cursor { position: absolute; width: 30px; height: 30px; z-index: 40; filter: drop-shadow(0 2px 3px rgba(0,0,0,.35)); }
+  #ripple { position: absolute; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%; border: 4px solid #1f4e8c; z-index: 39; }
+  .chip { position: absolute; z-index: 45; transform-origin: 50% 50%; background: #fff; border: 3px solid #f47b20; color: #14233b; font-family: "Consolas", "Courier New", monospace; font-weight: 800; border-radius: 12px; padding: 4px 14px; white-space: nowrap; box-shadow: 0 6px 18px rgba(20, 35, 70, .25); }
+  #chipM { font-size: 30px; }
+  #chipH { font-size: 30px; border-color: #1f4e8c; }
+  #chipR { font-size: 30px; border-color: #1f8c4e; }
+  #count { position: absolute; z-index: 44; left: 905px; top: 150px; font-size: 44px; font-weight: 800; color: #fff; background: #1f4e8c; border-radius: 18px; padding: 8px 26px; box-shadow: 0 10px 28px rgba(31, 78, 140, .45); }
+  #count small { font-size: 24px; font-weight: 600; margin-left: 8px; opacity: .9; }
+  #note { position: absolute; z-index: 46; width: 430px; height: 270px; background: #ffe066; border-radius: 6px; box-shadow: 0 16px 40px rgba(0,0,0,.28); }
+  #note .lines { position: absolute; left: 24px; right: 24px; top: 150px; bottom: 30px; background: repeating-linear-gradient(transparent 0 33px, rgba(120, 90, 0, .25) 33px 34px); }
+  #noteText { position: absolute; left: 0; right: 0; top: 78px; text-align: center; font-family: "Segoe Print", "Bradley Hand", "Comic Sans MS", cursive; font-size: 54px; color: #1b2a55; font-weight: 700; }
+  #shop { position: absolute; z-index: 44; width: 300px; height: 300px; }
+  #endLabel { position: absolute; z-index: 47; font-size: 34px; font-weight: 800; color: #14233b; text-align: center; width: 300px; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="progress"></div>
+  <div id="title"><span id="titleText"></span></div>
+
+  <svg id="art" viewBox="0 0 1280 720">
+    <defs>
+      <linearGradient id="orange" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff9442"/><stop offset="1" stop-color="#ee6f12"/></linearGradient>
+      <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c9ced6"/><stop offset="1" stop-color="#8d949f"/></linearGradient>
+    </defs>
+    <g id="drillOuter">
+      <g id="drill">
+        <ellipse cx="170" cy="296" rx="150" ry="5" fill="rgba(20,35,70,.14)"/>
+        <rect x="-14" y="112" width="30" height="6" rx="3" fill="#aeb4bd"/>
+        <rect x="14" y="98" width="40" height="34" rx="7" fill="url(#steel)"/>
+        <rect x="24" y="98" width="3.5" height="34" fill="#6d747e"/><rect x="36" y="98" width="3.5" height="34" fill="#6d747e"/>
+        <rect x="54" y="92" width="26" height="46" rx="7" fill="#2a2d33"/>
+        <path d="M80 84 H292 Q306 84 306 98 V134 Q306 148 292 148 H80 Z" fill="url(#orange)"/>
+        <path d="M196 148 L270 148 L256 252 Q254 262 244 262 L202 262 Q191 262 192 252 Z" fill="url(#orange)"/>
+        <path d="M205 168 L262 168 L252 246 L204 246 Z" fill="#23262c"/>
+        <g stroke="#f47b20" stroke-width="2" opacity=".8"><path d="M207 184 H260"/><path d="M206 198 H258"/><path d="M205 212 H256"/><path d="M204 226 H254"/></g>
+        <rect x="170" y="150" width="16" height="30" rx="5" fill="#23262c"/>
+        <rect x="176" y="262" width="104" height="30" rx="7" fill="#2a2d33"/><rect x="176" y="262" width="104" height="6" fill="#f47b20"/>
+        <rect x="96" y="96" width="44" height="6" rx="3" fill="rgba(255,255,255,.35)"/>
+        <!-- etiqueta -->
+        <rect id="stickerRect" x="198" y="96" width="64" height="40" rx="1.6" fill="#fff" stroke="#cfd4dc" stroke-width=".5"/>
+        <g id="labelDetail">
+          <rect x="198" y="96" width="64" height="9" rx="1.6" fill="#15171b"/>
+          <text x="200" y="102.5" font-size="5" font-weight="800" fill="#fff" font-family="Segoe UI, Arial, sans-serif">BLACK<tspan fill="#ff8a00">+</tspan>DECKER</text>
+          <text x="200" y="109.4" font-size="2.3" fill="#666" font-family="Segoe UI, Arial, sans-serif">MODEL / CAT. NO.</text>
+          <text x="200" y="116.6" font-size="7.2" font-weight="800" fill="#111" font-family="Consolas, 'Courier New', monospace">BDCDD12</text>
+          <text x="200" y="121.7" font-size="2.3" fill="#666" font-family="Segoe UI, Arial, sans-serif">TYPE</text>
+          <text x="200" y="127.6" font-size="5" font-weight="800" fill="#111" font-family="Segoe UI, Arial, sans-serif">H1</text>
+          <text x="238" y="110" font-size="4" font-weight="800" fill="#111" font-family="Segoe UI, Arial, sans-serif">12 V ⎓</text>
+          <g fill="#111"><rect x="236" y="114" width=".7" height="9"/><rect x="237.4" y="114" width="1.4" height="9"/><rect x="239.6" y="114" width=".7" height="9"/><rect x="241" y="114" width="1" height="9"/><rect x="243" y="114" width="1.8" height="9"/><rect x="245.6" y="114" width=".7" height="9"/><rect x="247" y="114" width="1.2" height="9"/><rect x="249" y="114" width=".7" height="9"/><rect x="250.4" y="114" width="1.6" height="9"/><rect x="252.8" y="114" width=".7" height="9"/><rect x="254.2" y="114" width="1" height="9"/><rect x="256" y="114" width="1.6" height="9"/></g>
+          <text x="236" y="127" font-size="2" fill="#666" font-family="Segoe UI, Arial, sans-serif">SERIAL</text>
+          <text x="236" y="130.8" font-size="2.8" font-weight="700" fill="#111" font-family="Consolas, monospace">2411 0378</text>
+          <text x="200" y="133.8" font-size="3.6" font-weight="800" fill="#111" font-family="Segoe UI, Arial, sans-serif">CE</text>
+          <!-- resaltes -->
+          <rect id="hlModel" x="199" y="107.3" width="24" height="3.4" rx=".8" fill="rgba(255,196,0,.45)" stroke="#ff8a00" stroke-width=".5"/>
+          <rect id="hlValue" x="198.6" y="110.4" width="34" height="8" rx="1" fill="rgba(255,138,0,.18)" stroke="#ff8a00" stroke-width=".7"/>
+          <rect id="hlType" x="199" y="122.6" width="8.5" height="6.4" rx="1" fill="rgba(31,78,140,.14)" stroke="#1f4e8c" stroke-width=".7"/>
+        </g>
+        <rect id="stickerGlow" x="198" y="96" width="64" height="40" rx="1.6" fill="none" stroke="#ff8a00" stroke-width="2.4"/>
+      </g>
+    </g>
+    <!-- regla y escala (pantalla) -->
+    <g id="scale">
+      <line id="rulerLine" x1="320" y1="150" x2="960" y2="150" stroke="#14233b" stroke-width="4" stroke-linecap="round"/>
+      <g id="rulerTicks" stroke="#14233b" stroke-width="3"></g>
+      <text id="rulerText" x="640" y="132" text-anchor="middle" font-size="26" font-weight="800" fill="#14233b" font-family="Inter, Segoe UI, sans-serif">20 cm</text>
+      <g id="bracket" stroke="#ff8a00" stroke-width="5" fill="none" stroke-linecap="round"><path d="M744 196 V206 H872 V196"/><path d="M808 206 V214"/></g>
+      <text id="bracketText" x="808" y="188" text-anchor="middle" font-size="30" font-weight="800" fill="#d96600" font-family="Inter, Segoe UI, sans-serif">≈ 4 cm</text>
+    </g>
+    <g id="magnifier"><circle r="46" fill="rgba(255,255,255,.35)" stroke="#1f4e8c" stroke-width="7"/><line x1="33" y1="33" x2="78" y2="78" stroke="#1f4e8c" stroke-width="12" stroke-linecap="round"/></g>
+    <circle id="pulse" r="40" fill="none" stroke="#ff8a00" stroke-width="5"/>
+  </svg>
+
+  <div id="browser">
+    <div id="bar"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i><div id="url"><b>🔒</b> <span id="urlText"></span></div></div>
+    <div id="content">
+      <div id="layer">
+        <img id="i00" src="shots/00-empty.png">
+        <img id="i01" src="shots/01-type-1.png"><img id="i02" src="shots/01-type-2.png"><img id="i03" src="shots/01-type-3.png"><img id="i04" src="shots/01-type-4.png">
+        <img id="i05" src="shots/01-type-5.png"><img id="i06" src="shots/01-type-6.png"><img id="i07" src="shots/01-type-7.png">
+        <img id="iV" src="shots/02-variants.png">
+        <img id="iP" src="shots/03-parts-full.png">
+        <img id="iS" src="shots/04-parts-selected.png">
+        <div id="hlSelect" class="hl" style="left:28px;top:468px;width:1124px;height:50px"></div>
+        <div id="hlDiagram" class="hl" style="left:28px;top:559px;width:668px;height:416px"></div>
+        <div id="hlTable" class="hl" style="left:704px;top:572px;width:448px;height:648px"></div>
+        <div id="hlBtn" class="hl" style="left:1035px;top:396px;width:117px;height:54px"></div>
+        <div id="hlSee" class="hl" style="left:133px;top:554px;width:143px;height:54px"></div>
+        <div id="dd"></div>
+        <svg id="link" width="1180" height="1376" style="position:absolute;left:0;top:0"><path id="linkPath" d="" stroke="#ff8a00" stroke-width="5" stroke-dasharray="10 8" fill="none" stroke-linecap="round"/></svg>
+        <div id="ringHs" style="position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;border:4px solid #ff8a00;border-radius:50%;left:373.5px;top:708.8px"></div>
+        <div id="co1" class="co" style="left:790px;top:722px">Referencia</div>
+        <div id="co2" class="co" style="left:940px;top:722px">Nombre</div>
+        <div id="co3" class="co" style="left:1070px;top:722px">Cant.</div>
+        <div id="hlRow" class="hl" style="left:704px;top:764px;width:448px;height:53px;border-color:#1f8c4e;box-shadow:0 0 0 6px rgba(31,140,78,.22)"></div>
+        <div id="arrowTipo" style="position:absolute;left:331px;top:420px;color:#1f4e8c;font-size:34px;font-weight:900;line-height:1">▼</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="count"><span id="countN">0</span><small>piezas</small></div>
+  <div id="chipM" class="chip">BDCDD12</div>
+  <div id="chipH" class="chip">H1</div>
+  <div id="chipR" class="chip">90554689</div>
+  <div id="note"><div class="lines"></div><div id="noteText"></div>
+    <svg id="pencil" width="60" height="60" viewBox="0 0 60 60" style="position:absolute;left:0;top:0"><path d="M6 54 L10 40 L40 10 L50 20 L20 50 Z" fill="#f4b400" stroke="#a37300" stroke-width="2"/><path d="M6 54 L10 40 L20 50 Z" fill="#f2d7b0" stroke="#a37300" stroke-width="2"/><path d="M40 10 L46 4 L56 14 L50 20 Z" fill="#e85d75" stroke="#a02d44" stroke-width="2"/></svg>
+  </div>
+  <svg id="shop" viewBox="0 0 300 300">
+    <rect x="30" y="120" width="240" height="150" rx="10" fill="#fff" stroke="#14233b" stroke-width="7"/>
+    <path d="M20 120 L40 60 H260 L280 120 Z" fill="#1f4e8c"/>
+    <g fill="#fff"><path d="M60 120 Q75 98 90 120 Z"/><path d="M110 120 Q125 98 140 120 Z"/><path d="M160 120 Q175 98 190 120 Z"/><path d="M210 120 Q225 98 240 120 Z"/></g>
+    <rect x="120" y="170" width="60" height="100" rx="6" fill="#ffd54a" stroke="#14233b" stroke-width="6"/>
+    <rect x="50" y="160" width="55" height="45" rx="6" fill="#cfe3ff" stroke="#14233b" stroke-width="5"/><rect x="195" y="160" width="55" height="45" rx="6" fill="#cfe3ff" stroke="#14233b" stroke-width="5"/>
+    <g transform="translate(150 22) rotate(40)"><rect x="-6" y="-2" width="12" height="46" rx="4" fill="#8d949f" stroke="#14233b" stroke-width="4"/><circle cx="0" cy="-8" r="13" fill="none" stroke="#14233b" stroke-width="6"/></g>
+  </svg>
+  <svg id="check" width="150" height="150" viewBox="0 0 150 150" style="position:absolute;z-index:48"><circle cx="75" cy="75" r="66" fill="#1f8c4e" stroke="#fff" stroke-width="8"/><path id="checkPath" d="M42 78 L66 102 L110 52" fill="none" stroke="#fff" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="130" stroke-dashoffset="130"/></svg>
+  <div id="endLabel">Tu taller</div>
+  <svg id="noteArrow" width="1280" height="720" style="position:absolute;left:0;top:0;z-index:43"><path id="arrowPath" d="" stroke="#14233b" stroke-width="8" stroke-linecap="round" fill="none" stroke-dasharray="14 12"/><path id="arrowHead" d="" fill="#14233b"/></svg>
+
+  <svg id="cursor" viewBox="0 0 30 30"><path d="M4 2 L4 24 L10 19 L14 28 L18 26 L14 17 L22 17 Z" fill="#fff" stroke="#111" stroke-width="2" stroke-linejoin="round"/></svg>
+  <div id="ripple"></div>
+  <div id="sub"><span id="subText"></span></div>
+</div>
+<script src="data.js"></script>
+<script>
+const TM = window.TIMING, META = window.META;
+const $ = (id) => document.getElementById(id);
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const ease = (x) => (x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const eo = (x) => 1 - Math.pow(1 - x, 3);
+const back = (x) => { const c = 1.70158, c3 = c + 1; return 1 + c3 * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const pe = (t, a, b) => ease(prog(t, a, b));
+const lerp = (a, b, k) => a + (b - a) * k;
+const S = (i) => TM.scenes[i];
+const P = (i, j) => TM.scenes[i].phrases[j];
+const TOTAL = TM.total;
+
+// ---------- regla ----------
+(() => { const g = $('rulerTicks'); let h = ''; for (let k = 0; k <= 10; k++) { const x = 320 + k * 64; h += `<line x1="${x}" y1="${k % 5 === 0 ? 138 : 143}" x2="${x}" y2="158"/>`; } g.innerHTML = h; })();
+
+// ---------- dropdown ----------
+const OPTS = META.options.slice(0, 5).map((o) => o.replace('BLACK+DECKER ', 'BLACK+DECKER ').replace(/tipo (\w+)/, '<mark>tipo $1</mark>'));
+$('dd').innerHTML = OPTS.map((o) => `<div>${o}</div>`).join('') + '<div style="color:#8a93a3">… (11 variantes)</div>';
+
+// ---------- cámara del navegador ----------
+const CW = 877, CH = 520, S0 = CW / 1180;
+function moves(list, t, init) {
+  let st = { ...init };
+  for (const m of list) {
+    if (t >= m.b) { st = { z: m.z, x: m.x, y: m.y }; continue; }
+    if (t > m.a) { const k = ease(prog(t, m.a, m.b)); st = { z: Math.exp(lerp(Math.log(st.z), Math.log(m.z), k)), x: lerp(st.x, m.x, k), y: lerp(st.y, m.y, k) }; }
+    break;
+  }
+  return st;
+}
+const CAM = [
+  { a: P(2, 0).start + 2.6, b: P(2, 0).start + 2.6, z: 1, x: 590, y: 350 },
+  { a: P(3, 0).start - 0.2, b: P(3, 0).start + 0.7, z: 1.7, x: 330, y: 425 },
+  { a: P(3, 1).start - 0.1, b: P(3, 1).start + 0.7, z: 1.05, x: 590, y: 430 },
+  { a: S(4).start + 0.1, b: S(4).start + 0.9, z: 1.12, x: 520, y: 500 },
+  { a: S(5).start, b: S(5).start + 0.01, z: 1, x: 590, y: 350 },
+  { a: P(5, 0).start + 0.3, b: P(5, 0).start + 1.4, z: 1.22, x: 362, y: 775 },
+  { a: P(5, 1).start + 0.1, b: P(5, 1).start + 1.2, z: 1.2, x: 928, y: 890 },
+  { a: P(6, 0).start + 0.1, b: P(6, 0).start + 1.2, z: 1.55, x: 420, y: 730 },
+  { a: P(6, 1).start, b: P(6, 1).start + 1.1, z: 1.12, x: 540, y: 790 },
+  { a: P(6, 2).start - 0.1, b: P(6, 2).start + 1.0, z: 2.3, x: 930, y: 790 },
+];
+function camAt(t) {
+  const c = moves(CAM, t, { z: 1, x: 590, y: 350 });
+  const s = S0 * c.z, iw = 1180, ih = 1376;
+  let left = CW / 2 - c.x * s, top = CH / 2 - c.y * s;
+  left = clamp(left, CW - iw * s, 0); top = clamp(top, CH - ih * s, 0);
+  return { s, left, top };
+}
+const BX = 201, BY = 84 + 36;
+const toScreen = (x, y, cam) => ({ x: BX + cam.left + cam.s * x, y: BY + cam.top + cam.s * y });
+
+// ---------- cursor (en coordenadas de imagen) ----------
+const CUR = [
+  // escribe: baja hasta «Buscar»
+  { a: P(3, 1).start - 0.2, b: P(3, 1).start + 0.8, x: 1094, y: 423 },
+  // variante: «Ver piezas»
+  { a: P(4, 2).start + 0.4, b: P(4, 2).end - 0.2, x: 204, y: 581 },
+  // piezas: al punto 4 del dibujo
+  { a: P(6, 0).start + 0.1, b: P(6, 0).end - 0.45, x: 373.5, y: 708.8 },
+];
+const CUR_FROM = [{ x: 880, y: 640 }, { x: 560, y: 640 }, { x: 600, y: 900 }];
+const CUR_VIS = [[P(3, 1).start - 0.2, P(3, 1).end + 0.6], [P(4, 2).start + 0.4, P(4, 2).end + 0.3], [P(6, 0).start + 0.1, P(6, 1).start + 0.7]];
+const CLICKS = [P(3, 1).start + 0.95, P(4, 2).end - 0.1, P(6, 0).end - 0.4];
+
+// ---------- chips ----------
+function chipPlace(el, cx, cy, sc, op) { el.style.left = cx + 'px'; el.style.top = cy + 'px'; el.style.transform = `translate(-50%,-50%) scale(${sc})`; el.style.opacity = op; }
+
+// grupo del taladro: parámetros por tiempo
+const BASE = { s: 2.0, tx: 348, ty: 22, cx: 808, cy: 254 }; // centro de la etiqueta en pantalla (230,116)
+const FINAL = { s: 8.75, cx: 640, cy: 352 };
+const THUMB = { s: 0.5, left: 16, top: 392 };
+function drillState(t) {
+  const kIn = eo(prog(t, P(0, 0).start - 0.1, P(0, 0).start + 1.0));
+  const kZ = pe(t, P(1, 0).start, P(1, 0).end - 0.1);
+  const kOut = pe(t, S(2).start + 0.15, S(2).start + 1.1);
+  let s = BASE.s * Math.pow(FINAL.s / BASE.s, kZ);
+  const cx = lerp(BASE.cx, FINAL.cx, kZ), cy = lerp(BASE.cy, FINAL.cy, kZ);
+  let tx = cx - s * 230, ty = cy - s * 116;
+  // vuelta a miniatura
+  const ts = THUMB.s, ttx = THUMB.left + 14 * ts, tty = THUMB.top - 84 * ts;
+  s = Math.exp(lerp(Math.log(s), Math.log(ts), kOut));
+  tx = lerp(tx, ttx, kOut); ty = lerp(ty, tty, kOut);
+  return { s, tx, ty, kIn, kOut };
+}
+const dpt = (x, y, st) => ({ x: st.tx + st.s * x, y: st.ty + st.s * y });
+
+function render(t) {
+  // progreso y título
+  $('progress').style.width = (100 * t / TOTAL) + '%';
+  let sc = null, si = -1;
+  TM.scenes.forEach((s, i) => { if (t >= s.start && t < s.end) { sc = s; si = i; } });
+  if (!sc && t >= TM.scenes[TM.scenes.length - 1].start) { sc = TM.scenes[TM.scenes.length - 1]; si = TM.scenes.length - 1; }
+  const tt = $('titleText'), tk = sc ? Math.min(prog(t, sc.start + 0.1, sc.start + 0.6), 1 - prog(t, sc.end - 0.35, sc.end - 0.05)) : 0;
+  tt.textContent = sc ? sc.title : ''; tt.style.opacity = tk; tt.style.transform = `translateY(${(1 - tk) * -14}px)`;
+  // subtítulos
+  let sub = '';
+  for (const s of TM.scenes) for (const p of s.phrases) if (t >= p.start - 0.05 && t <= p.end + 0.25) sub = p.text;
+  $('subText').textContent = sub; $('sub').style.opacity = sub ? 1 : 0;
+
+  // ================= TALADRO =================
+  const st = drillState(t);
+  const enter = st.kIn;
+  const dr = $('drill'), outer = $('drillOuter');
+  outer.setAttribute('transform', `translate(${(1 - back(enter)) * -520} 0) rotate(${(1 - eo(enter)) * -7} 640 400)`);
+  dr.setAttribute('transform', `translate(${st.tx} ${st.ty}) scale(${st.s})`);
+  const drillOp = t < P(0, 0).start - 0.1 ? 0 : 1 - pe(t, S(3).start + 0.4, S(3).start + 1.1);
+  outer.setAttribute('opacity', drillOp);
+  const ld = clamp((st.s - 3.2) / 2.4) * (1 - st.kOut);
+  $('labelDetail').setAttribute('opacity', st.kOut > 0 ? ld : ld);
+  // resaltes de la etiqueta
+  $('hlModel').setAttribute('opacity', pe(t, P(1, 1).start + 0.8, P(1, 1).start + 1.5) * (1 - pe(t, P(1, 2).start, P(1, 2).start + 0.4)));
+  $('hlValue').setAttribute('opacity', pe(t, P(1, 2).start + 1.2, P(1, 2).start + 1.9) * (1 - pe(t, P(1, 3).start, P(1, 3).start + 0.4)));
+  $('hlType').setAttribute('opacity', pe(t, P(1, 3).start + 1.0, P(1, 3).start + 1.7) * (1 - pe(t, S(2).start, S(2).start + 0.5)));
+  // brillo de la etiqueta pequeña
+  const glowK = prog(t, P(0, 1).end - 0.2, P(0, 1).end + 0.5), glowOut = prog(t, P(1, 0).start, P(1, 0).start + 0.6);
+  $('stickerGlow').setAttribute('opacity', (1 - Math.abs(2 * ((t * 1.7) % 1) - 1)) * 0.9 * glowK * (1 - glowOut));
+  // escala
+  const rk = eo(prog(t, P(0, 2).start, P(0, 2).start + 1.0)), scaleOut = 1 - pe(t, P(1, 0).start - 0.1, P(1, 0).start + 0.5);
+  $('rulerLine').setAttribute('x2', 320 + 640 * rk);
+  $('rulerTicks').setAttribute('opacity', rk > .98 ? 1 : 0);
+  $('rulerText').setAttribute('opacity', pe(t, P(0, 2).start + 0.7, P(0, 2).start + 1.2));
+  $('scale').setAttribute('opacity', scaleOut * (t >= P(0, 2).start ? 1 : 0));
+  const bk = pe(t, P(0, 2).start + 1.5, P(0, 2).start + 2.1);
+  $('bracket').setAttribute('opacity', bk); $('bracketText').setAttribute('opacity', bk);
+  // lupa
+  const mk = prog(t, P(0, 1).start, P(0, 1).end - 0.1), mo = pe(t, P(0, 1).start - 0.2, P(0, 1).start + 0.3) * (1 - pe(t, P(0, 2).start + 0.3, P(0, 2).start + 0.9));
+  const mx = lerp(470, 808, ease(mk)), my = lerp(330, 254, ease(mk)) + Math.sin(mk * Math.PI * 2) * 14;
+  $('magnifier').setAttribute('transform', `translate(${mx} ${my})`); $('magnifier').setAttribute('opacity', mo);
+  const pk = prog(t, P(0, 1).end - 0.1, P(0, 1).end + 0.9);
+  $('pulse').setAttribute('transform', `translate(808 254)`); $('pulse').setAttribute('r', 40 + pk * 70); $('pulse').setAttribute('opacity', pk > 0 && pk < 1 ? (1 - pk) : 0);
+
+  // ================= CHIPS =================
+  // modelo: surge del valor de la etiqueta → arriba a la derecha → entra en el campo
+  const vPos = dpt(215, 113.9, drillState(P(1, 2).start + 2));
+  const mA = P(1, 2).start + 1.8, mB = P(1, 2).end - 0.1;
+  let cm = { x: vPos.x, y: vPos.y, sc: 1.0, op: 0 };
+  const topR = { x: 1160, y: 150 };
+  if (t >= mA) {
+    const k = pe(t, mB - 0.9, mB);
+    cm = { x: lerp(vPos.x, topR.x, k), y: lerp(vPos.y, topR.y, k), sc: lerp(2.3, 0.85, k), op: pe(t, mA, mA + 0.3) };
+  }
+  if (t >= S(3).start + 0.1) { // hacia el campo de texto
+    const cam = camAt(P(3, 0).start + 0.8);
+    const inp = toScreen(95, 425.4, cam);
+    const k = pe(t, P(3, 0).start - 0.1, P(3, 0).start + 0.7);
+    cm = { x: lerp(topR.x, inp.x, k), y: lerp(topR.y, inp.y, k), sc: lerp(0.85, 0.9, k), op: 1 - pe(t, P(3, 0).start + 0.7, P(3, 0).start + 1.1) };
+  }
+  chipPlace($('chipM'), cm.x, cm.y, cm.sc, t < mA ? 0 : cm.op);
+  // tipo H1
+  const hPos = dpt(203.5, 125.0, drillState(P(1, 3).start + 2));
+  const hA = P(1, 3).start + 1.7, hB = P(1, 3).end - 0.05;
+  const topR2 = { x: 1160, y: 218 };
+  let ch = { x: hPos.x, y: hPos.y, sc: 1.8, op: pe(t, hA, hA + 0.3) };
+  { const k = pe(t, hB - 0.8, hB); ch = { x: lerp(hPos.x, topR2.x, k), y: lerp(hPos.y, topR2.y, k), sc: lerp(1.8, 0.85, k), op: ch.op }; }
+  if (t >= P(4, 1).start - 0.2) {
+    const cam = camAt(P(4, 1).start + 1);
+    const tgt = toScreen(348, 450, cam);
+    const k = pe(t, P(4, 1).start - 0.2, P(4, 1).start + 0.9);
+    ch = { x: lerp(topR2.x, tgt.x, k), y: lerp(topR2.y, tgt.y, k), sc: lerp(0.85, 0.9, k), op: 1 - pe(t, P(4, 2).start + 0.2, P(4, 2).start + 0.7) };
+  }
+  chipPlace($('chipH'), ch.x, ch.y, ch.sc, t < hA ? 0 : ch.op);
+  // flecha «tipo»
+  $('arrowTipo').style.opacity = pe(t, P(4, 1).start + 0.7, P(4, 1).start + 1.1) * (1 - pe(t, P(4, 2).start, P(4, 2).start + 0.4));
+
+  // ================= NAVEGADOR =================
+  const bIn = pe(t, S(2).start + 0.9, S(2).start + 1.7), bOut = pe(t, P(7, 0).start + 0.2, P(7, 0).start + 1.2);
+  const br = $('browser');
+  br.style.opacity = bIn * (1 - bOut); br.style.transform = `translateY(${(1 - bIn) * 26}px) scale(${lerp(0.95, 1, bIn) * lerp(1, 0.9, bOut)})`;
+  // url
+  const url = 'www.tutaller.es/despiece';
+  const un = Math.floor(clamp((t - (P(2, 0).start + 0.2)) / 1.9) * url.length);
+  $('urlText').textContent = url.slice(0, un);
+  // imágenes
+  const typed = Math.min(7, Math.max(0, Math.floor((t - (P(3, 0).start + 0.9)) / 0.27) + 1));
+  const toV = P(3, 1).start + 1.05, toP = P(4, 2).end + 0.15, toS = P(6, 0).end - 0.3;
+  const show = {};
+  const lo = pe(t, P(2, 0).start + 2.2, P(2, 0).start + 2.8);
+  show.i00 = lo; for (let k = 1; k <= 7; k++) show['i0' + k] = 0;
+  if (t >= P(3, 0).start + 0.9 && typed >= 1) { show.i00 = 0; show['i0' + typed] = 1; }
+  show.iV = pe(t, toV, toV + 0.45);
+  show.iP = pe(t, toP, toP + 0.5);
+  show.iS = pe(t, toS, toS + 0.3);
+  ['i00', 'i01', 'i02', 'i03', 'i04', 'i05', 'i06', 'i07', 'iV', 'iP', 'iS'].forEach((id, z) => { const e = $(id); e.style.opacity = show[id] ?? 0; e.style.zIndex = z + 1; });
+  // cámara
+  const cam = camAt(t);
+  $('layer').style.transform = `translate(${cam.left}px,${cam.top}px) scale(${cam.s})`;
+  // capas de resalte (en coordenadas de imagen)
+  const pulseA = 0.55 + 0.45 * Math.sin(t * 7);
+  const on = (id, v) => { $(id).style.opacity = v; };
+  on('hlBtn', pe(t, P(3, 1).start + 0.6, P(3, 1).start + 0.9) * (1 - pe(t, toV, toV + 0.2)) * pulseA);
+  on('hlSelect', (pe(t, P(4, 0).start + 0.2, P(4, 0).start + 0.6) * (1 - pe(t, P(4, 0).end, P(4, 0).end + 0.4)) + pe(t, P(4, 2).start, P(4, 2).start + 0.4) * (1 - pe(t, P(4, 2).start + 1.4, P(4, 2).start + 1.8))) * pulseA);
+  const ddK = pe(t, P(4, 1).start + 0.3, P(4, 1).start + 0.8) * (1 - pe(t, P(4, 2).start + 0.5, P(4, 2).start + 0.9));
+  $('dd').style.opacity = ddK; $('dd').style.display = ddK > 0.01 ? 'block' : 'none';
+  on('hlSee', pe(t, P(4, 2).end - 0.7, P(4, 2).end - 0.3) * (1 - pe(t, toP, toP + 0.2)) * pulseA);
+  on('hlDiagram', pe(t, P(5, 0).start + 0.8, P(5, 0).start + 1.3) * (1 - pe(t, P(5, 1).start, P(5, 1).start + 0.4)) * pulseA);
+  on('hlTable', pe(t, P(5, 1).start + 0.7, P(5, 1).start + 1.2) * (1 - pe(t, S(6).start, S(6).start + 0.4)) * pulseA);
+  // contador
+  const cn = Math.round(11 * eo(prog(t, P(5, 1).start + 0.5, P(5, 1).start + 2.2)));
+  $('countN').textContent = cn;
+  const cK = pe(t, P(5, 1).start + 0.4, P(5, 1).start + 0.9) * (1 - pe(t, S(6).start - 0.2, S(6).start + 0.3));
+  $('count').style.opacity = cK; $('count').style.transform = `scale(${lerp(0.8, 1, cK)})`;
+  // punto 4 + conexión + fila
+  const hsOn = pe(t, P(6, 0).start + 0.6, P(6, 0).start + 1.0) * (1 - pe(t, P(6, 2).end, P(6, 2).end + 0.5));
+  const ringPulse = 1 + 0.35 * Math.sin(t * 8);
+  $('ringHs').style.opacity = hsOn * (t >= toS ? 1 : 1); $('ringHs').style.transform = `scale(${ringPulse})`;
+  const lk = pe(t, P(6, 1).start + 0.1, P(6, 1).start + 0.9) * (1 - pe(t, P(6, 2).start + 0.6, P(6, 2).start + 1.1));
+  $('linkPath').setAttribute('d', 'M392 706 C520 706 600 790 704 790'); $('linkPath').setAttribute('stroke-dashoffset', (1 - lk) * 300); $('link').style.opacity = lk;
+  on('hlRow', pe(t, P(6, 1).start + 0.7, P(6, 1).start + 1.2) * (1 - pe(t, P(7, 0).start, P(7, 0).start + 0.4)));
+  ['co1', 'co2', 'co3'].forEach((id, n) => { const a = P(6, 2).start + 0.4 + n * 0.95; on(id, pe(t, a, a + 0.35) * (1 - pe(t, P(7, 0).start, P(7, 0).start + 0.4))); });
+  // ================= CURSOR =================
+  let cOp = 0, cxy = { x: 0, y: 0 };
+  CUR.forEach((m, n) => {
+    const [v0, v1] = CUR_VIS[n];
+    if (t >= v0 && t <= v1) {
+      const k = ease(prog(t, m.a, m.b)); const f = CUR_FROM[n];
+      const c2 = camAt(Math.max(t, m.a));
+      cxy = toScreen(lerp(f.x, m.x, k), lerp(f.y, m.y, k), camAt(t)); void c2;
+      cOp = Math.min(prog(t, v0, v0 + 0.25), 1 - prog(t, v1 - 0.25, v1));
+    }
+  });
+  const cu = $('cursor'); cu.style.left = (cxy.x - 4) + 'px'; cu.style.top = (cxy.y - 2) + 'px'; cu.style.opacity = cOp;
+  // clic (ondas)
+  let rip = 0, rxy = { x: 0, y: 0 };
+  CLICKS.forEach((ct, n) => { const k = prog(t, ct, ct + 0.55); if (k > 0 && k < 1) { rip = k; const m = CUR[n]; rxy = toScreen(m.x, m.y, camAt(t)); } });
+  const rp = $('ripple'); rp.style.left = rxy.x + 'px'; rp.style.top = rxy.y + 'px'; rp.style.opacity = rip ? 1 - rip : 0; rp.style.transform = `scale(${1 + rip * 3.4})`;
+
+  // ================= NOTA Y TALLER (escena final) =================
+  const s7 = S(7);
+  const refCell = (() => { const c = camAt(P(6, 2).end); return toScreen(831, 790.8, c); })();
+  const cR = pe(t, P(7, 0).start + 0.05, P(7, 0).start + 1.3);
+  const noteIn = pe(t, P(7, 0).start + 1.0, P(7, 0).start + 1.7);
+  let rc = { x: lerp(refCell.x, 640, cR), y: lerp(refCell.y, 330, cR), sc: lerp(0.8, 1.15, cR), op: pe(t, P(7, 0).start, P(7, 0).start + 0.25) * (1 - pe(t, P(7, 0).start + 1.9, P(7, 0).start + 2.2)) };
+  chipPlace($('chipR'), rc.x, rc.y, rc.sc, t < P(7, 0).start ? 0 : rc.op);
+  // nota: aparece en el centro; el lápiz escribe la referencia
+  const note = $('note');
+  // posición: centro → izquierda (hacia el taller) y se «envía»
+  const mv = pe(t, P(7, 1).start + 0.2, P(7, 1).start + 1.6);
+  const nx = lerp(640, 330, pe(t, P(7, 1).start - 0.2, P(7, 1).start + 0.5)) ;
+  const noteX = nx, noteY = 345;
+  note.style.left = (noteX - 215) + 'px'; note.style.top = (noteY - 135) + 'px';
+  const shrink = pe(t, P(7, 1).start + 0.7, P(7, 1).start + 1.9);
+  note.style.opacity = noteIn;
+  note.style.transform = `rotate(${lerp(-3, 4, shrink) * (noteIn > 0 ? 1 : 0)}deg) scale(${lerp(0.7, 1, back(noteIn)) * lerp(1, 0.5, shrink)})`;
+  const ref = '90554689';
+  const wn = Math.floor(clamp((t - (P(7, 0).start + 1.6)) / 1.2) * ref.length);
+  $('noteText').textContent = ref.slice(0, wn);
+  const pk2 = clamp((t - (P(7, 0).start + 1.6)) / 1.2);
+  const pen = $('pencil'); pen.style.left = (60 + pk2 * 300) + 'px'; pen.style.top = (92 + Math.sin(pk2 * 30) * 6) + 'px'; pen.style.opacity = pk2 > 0 && pk2 < 1 ? 1 : 0;
+  // taller
+  const shopK = pe(t, P(7, 1).start - 0.1, P(7, 1).start + 0.6);
+  const sp = $('shop'); sp.style.left = '880px'; sp.style.top = '225px'; sp.style.opacity = shopK; sp.style.transform = `scale(${lerp(0.6, 1, back(shopK))})`;
+  $('endLabel').style.left = '880px'; $('endLabel').style.top = '528px'; $('endLabel').style.opacity = shopK;
+  // flecha
+  const ak = pe(t, P(7, 1).start + 0.4, P(7, 1).start + 1.4);
+  $('arrowPath').setAttribute('d', 'M520 345 C640 285 720 285 840 345'); $('arrowPath').setAttribute('stroke-dashoffset', 0);
+  const aOut = 1 - pe(t, P(7, 1).start + 1.9, P(7, 1).start + 2.4);
+  $('arrowPath').style.opacity = ak * aOut; $('arrowHead').setAttribute('d', 'M856 352 L826 330 L822 366 Z'); $('arrowHead').style.opacity = ak * aOut;
+  // la nota viaja por la flecha hasta el taller
+  const tx2 = lerp(330, 1030, ease(prog(t, P(7, 1).start + 0.7, P(7, 1).start + 1.9)));
+  if (t >= P(7, 1).start + 0.7) { note.style.left = (tx2 - 215) + 'px'; note.style.top = (lerp(noteY, 430, ease(prog(t, P(7, 1).start + 0.7, P(7, 1).start + 1.9))) - 135 - Math.sin(prog(t, P(7, 1).start + 0.7, P(7, 1).start + 1.9) * Math.PI) * 60) + 'px'; }
+  // comprobación
+  const ck = pe(t, P(7, 2).start + 0.9, P(7, 2).start + 1.4);
+  const chk = $('check'); chk.style.left = (880 + 190) + 'px'; chk.style.top = (160) + 'px'; chk.style.opacity = ck; chk.style.transform = `scale(${lerp(0.4, 1, back(ck))})`;
+  $('checkPath').setAttribute('stroke-dashoffset', 130 * (1 - pe(t, P(7, 2).start + 1.2, P(7, 2).start + 1.9)));
+  void mv; void s7;
+}
+window.renderAt = (t) => { render(t); };
+window.TOTAL = TOTAL;
+const q = new URLSearchParams(location.search);
+render(q.has('t') ? parseFloat(q.get('t')) : 0);
+</script>
+</body>
+</html>

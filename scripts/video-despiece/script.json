@@ -1,0 +1,41 @@
+{
+  "scenes": [
+    { "id": "etiqueta", "title": "Busca la etiqueta", "phrases": [
+      { "say": "Toma tu herramienta Black and Decker", "sub": "Toma tu herramienta Black+Decker" },
+      { "say": "y busca la etiqueta de datos.", "sub": "y busca la etiqueta de datos." },
+      { "say": "Es pequeña: unos cuatro centímetros.", "sub": "Es pequeña: unos 4 centímetros." }
+    ]},
+    { "id": "modelo", "title": "Lee el modelo", "phrases": [
+      { "say": "Acércate a la etiqueta.", "sub": "Acércate a la etiqueta." },
+      { "say": "Busca la palabra Model, o Cat. No.", "sub": "Busca la palabra «Model» o «Cat. No.»" },
+      { "say": "Aquí, el modelo es: B, D, C, D, D, uno, dos.", "sub": "Aquí, el modelo es BDCDD12." },
+      { "say": "Fíjate también en el tipo: hache uno.", "sub": "Fíjate también en el tipo: H1." }
+    ]},
+    { "id": "web", "title": "Abre la web", "phrases": [
+      { "say": "Ahora entra en la página de despieces de tu taller.", "sub": "Ahora entra en la página de despieces de tu taller." }
+    ]},
+    { "id": "escribe", "title": "Escribe el modelo", "phrases": [
+      { "say": "Escribe el modelo, sin espacios,", "sub": "Escribe el modelo, sin espacios," },
+      { "say": "y pulsa Buscar.", "sub": "y pulsa «Buscar»." }
+    ]},
+    { "id": "variante", "title": "Elige la variante", "phrases": [
+      { "say": "Elige la variante.", "sub": "Elige la variante." },
+      { "say": "Busca el mismo tipo que en tu etiqueta, hache uno, y tu mercado.", "sub": "Busca el mismo tipo que en tu etiqueta, H1, y tu mercado." },
+      { "say": "Si dudas, deja la primera.", "sub": "Si dudas, deja la primera." }
+    ]},
+    { "id": "piezas", "title": "Mapa y piezas", "phrases": [
+      { "say": "Y ya está: este es el mapa de tu herramienta,", "sub": "Y ya está: este es el mapa de tu herramienta," },
+      { "say": "y esta, la lista de piezas.", "sub": "y esta, la lista de piezas." }
+    ]},
+    { "id": "localiza", "title": "Localiza la pieza", "phrases": [
+      { "say": "Pulsa un número del dibujo,", "sub": "Pulsa un número del dibujo," },
+      { "say": "y la pieza se marca en la lista:", "sub": "y la pieza se marca en la lista:" },
+      { "say": "referencia, nombre y cantidad.", "sub": "referencia, nombre y cantidad." }
+    ]},
+    { "id": "pide", "title": "Pídela a tu taller", "phrases": [
+      { "say": "Anota la referencia", "sub": "Anota la referencia" },
+      { "say": "y pídela a tu taller:", "sub": "y pídela a tu taller:" },
+      { "say": "confirmaremos que encaja, antes de pedirla.", "sub": "confirmaremos que encaja antes de pedirla." }
+    ]}
+  ]
+}
